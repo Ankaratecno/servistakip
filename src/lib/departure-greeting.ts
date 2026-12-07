@@ -15,7 +15,7 @@ import { queueRadioAnnouncement } from "@/lib/radio-announce";
 import { welcomeGreetingUrls, welcomeGreetingLabel } from "@/lib/voice-assets";
 
 /** Karşılama yapılacak durak adları. */
-const GREETING_STOPS = ["1.DURAK", "9.DURAK"];
+const GREETING_STOPS = ["Pazar Sokak", "Dumlupınar Bulvarı-2"];
 
 const SPEED_KMH = 8;
 const SPEED_HOLD_MS = 5000;

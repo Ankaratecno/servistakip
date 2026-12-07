@@ -250,10 +250,12 @@ export function applyDelta(day: DayLog | null, d: JourneyDeltaPayload): DayLog {
   const arrivals = d.arrivals?.length
     ? [...base.arrivals, ...d.arrivals.filter((a) => !known.has(a.stopId))]
     : base.arrivals;
+  const meters = d.meters ?? base.meters;
+  const drivingSeconds = d.drivingSeconds ?? base.drivingSeconds;
   return {
     ...base,
-    meters: d.meters ?? base.meters,
-    drivingSeconds: d.drivingSeconds ?? base.drivingSeconds,
+    ...(meters !== undefined && { meters }),
+    ...(drivingSeconds !== undefined && { drivingSeconds }),
     sessions: d.sessions ?? base.sessions,
     arrivals,
     updatedAt: d.ts,
@@ -266,11 +268,11 @@ export function diffDay(prev: DayLog | null, next: DayLog): JourneyDeltaPayload 
   let changed = false;
   if (!prev || prev.date !== next.date) return null; // gün değişti → tam paket gerekir
   if ((prev.meters ?? 0) !== (next.meters ?? 0)) {
-    delta.meters = next.meters;
+    delta.meters = next.meters ?? 0;
     changed = true;
   }
   if ((prev.drivingSeconds ?? 0) !== (next.drivingSeconds ?? 0)) {
-    delta.drivingSeconds = next.drivingSeconds;
+    delta.drivingSeconds = next.drivingSeconds ?? 0;
     changed = true;
   }
   if (next.arrivals.length > prev.arrivals.length) {

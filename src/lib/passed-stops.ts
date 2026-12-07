@@ -180,6 +180,41 @@ export function useTrimmedRoutePath(
  * Duraklar + araç konumundan "geçilmiş" durak kümesini üretir.
  * Şoför ve yolcu panellerinde aynı şekilde kullanılır.
  */
+const PASSED_KEY = "acrob-passed-v1";
+/** Son geçilen duraktan bu kadar sonra yeni sefer sayılır; liste baştan başlar. */
+export const PASSED_TTL_MS = 4 * 60 * 60 * 1000;
+
+const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+
+export function serializePassed(ids: string[], sig: string, now: Date): string {
+  return JSON.stringify({ day: dayKey(now), at: now.getTime(), sig, ids });
+}
+
+/** Saklanan geçilmiş durakları geri yükler: aynı gün, aynı güzergâh ve aynı sefer ise. */
+export function restorePassed(raw: string | null, sig: string, now: Date): string[] {
+  if (!raw) return [];
+  try {
+    const saved: unknown = JSON.parse(raw);
+    if (typeof saved !== "object" || saved === null) return [];
+    const record = saved as Record<string, unknown>;
+    const at = record["at"];
+    const ids = record["ids"];
+    if (record["day"] !== dayKey(now) || record["sig"] !== sig) return [];
+    if (typeof at !== "number" || now.getTime() - at > PASSED_TTL_MS) return [];
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function readStoredPassed(sig: string): string[] {
+  try {
+    return restorePassed(localStorage.getItem(PASSED_KEY), sig, new Date());
+  } catch {
+    return [];
+  }
+}
+
 export function usePassedStops(
   stops: Stop[],
   pos: LatLng | null | undefined,
@@ -191,8 +226,11 @@ export function usePassedStops(
   // Durak listesi değişirse (yeni güzergâh) sıfırla
   const sig = stops.map((s) => s.id).join(",");
   useEffect(() => {
-    stateRef.current = initialPassState();
-    setPassed(new Set());
+    const state = initialPassState();
+    // Sayfa yenilense de bugünkü seferde geçilen duraklar geri gelmez.
+    if (sig) readStoredPassed(sig).forEach((id) => state.passed.add(id));
+    stateRef.current = state;
+    setPassed(new Set(state.passed));
   }, [sig]);
 
   useEffect(() => {
@@ -210,7 +248,16 @@ export function usePassedStops(
         changed = true;
       }
     }
-    if (changed) setPassed(new Set(stateRef.current.passed));
+    if (!changed) return;
+    setPassed(new Set(stateRef.current.passed));
+    try {
+      localStorage.setItem(
+        PASSED_KEY,
+        serializePassed([...stateRef.current.passed], sig, new Date()),
+      );
+    } catch {
+      // Depolama kapalıysa geçilen duraklar yalnızca bu oturumda tutulur.
+    }
   }, [stops, pos?.lat, pos?.lng, accuracyM]);
 
   return passed;

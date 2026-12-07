@@ -17,7 +17,28 @@ export interface WeatherNow {
 
 const ENDPOINT = "https://api.open-meteo.com/v1/forecast";
 
-export async function fetchWeather(lat: number, lng: number): Promise<WeatherNow | null> {
+/** Aynı bölge için kısa sürede tekrar sorgu atılmasın (harita + hava kartı ortak kullanır). */
+const CACHE_MS = 5 * 60 * 1000;
+const cache = new Map<string, { ts: number; result: Promise<WeatherNow | null> }>();
+
+export function fetchWeather(lat: number, lng: number): Promise<WeatherNow | null> {
+  const key = `${lat.toFixed(2)},${lng.toFixed(2)}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.ts < CACHE_MS) return hit.result;
+  const result = requestWeather(lat, lng);
+  cache.set(key, { ts: Date.now(), result });
+  void result.then((w) => {
+    if (!w && cache.get(key)?.result === result) cache.delete(key);
+  });
+  return result;
+}
+
+/** Sis (WMO 45) ve kırağılı sis (WMO 48): haritadaki araç sis farı yakar. */
+export function isFoggy(w: Pick<WeatherNow, "code">): boolean {
+  return w.code === 45 || w.code === 48;
+}
+
+async function requestWeather(lat: number, lng: number): Promise<WeatherNow | null> {
   const url =
     `${ENDPOINT}?latitude=${lat.toFixed(3)}&longitude=${lng.toFixed(3)}` +
     "&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,is_day" +

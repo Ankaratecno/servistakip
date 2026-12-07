@@ -11,9 +11,25 @@ const STAGE_FILE: Record<PassengerStopStage, string> = {
 let playbackQueue: Promise<void> = Promise.resolve();
 
 function stopNumber(stopName: string): number | null {
-  const match = stopName.trim().match(/^([1-9])\s*\.?\s*DURAK$/i);
+  const name = stopName.trim();
+  const mapped = AUDIO_NUMBER[name];
+  if (mapped !== undefined) return mapped;
+  const match = name.match(/^([1-9])\s*\.?\s*DURAK$/i);
   return match ? Number(match[1]) : null;
 }
+
+// Ses dosyaları eski durak numaralarıyla kayıtlı; Lozan Barışı Caddesi yeni olduğu için sesi yok.
+const AUDIO_NUMBER: Record<string, number> = {
+  "Pazar Sokak": 1,
+  "414. Cadde": 2,
+  "Bozhöyük Caddesi": 3,
+  "1. TBMM Caddesi": 4,
+  "Selçuklular Caddesi": 5,
+  "Ahi Mesud Bulvarı": 6,
+  "Dumlupınar Bulvarı-1": 7,
+  "Dumlupınar Bulvarı-2": 8,
+  "Tulumtaş Petrol": 9,
+};
 
 function audioUrl(stopName: string, stage: PassengerStopStage): string | null {
   const number = stopNumber(stopName);

@@ -171,19 +171,20 @@ export async function readConnectionQuality(conn: unknown): Promise<ConnectionQu
     stats.forEach((r: StatRow) => byId.set(r.id, r));
     let pair: Record<string, unknown> | null = null;
     stats.forEach((r: StatRow) => {
-      if (r.type === "candidate-pair" && (r.selected || r.state === "succeeded")) {
-        if (!pair || r.selected || (r.bytesReceived ?? 0) > (pair.bytesReceived ?? 0)) pair = r;
+      if (r.type === "candidate-pair" && (r["selected"] || r["state"] === "succeeded")) {
+        if (!pair || r["selected"] || (r["bytesReceived"] ?? 0) > (pair["bytesReceived"] ?? 0))
+          pair = r;
       }
     });
     if (!pair) return empty;
     const selectedPair = pair as Record<string, unknown>;
     const rtt =
-      typeof selectedPair.currentRoundTripTime === "number"
-        ? Math.round(selectedPair.currentRoundTripTime * 1000)
+      typeof selectedPair["currentRoundTripTime"] === "number"
+        ? Math.round(selectedPair["currentRoundTripTime"] * 1000)
         : null;
-    const local = byId.get(String(selectedPair.localCandidateId ?? ""));
-    const remote = byId.get(String(selectedPair.remoteCandidateId ?? ""));
-    const relayed = local?.candidateType === "relay" || remote?.candidateType === "relay";
+    const local = byId.get(String(selectedPair["localCandidateId"] ?? ""));
+    const remote = byId.get(String(selectedPair["remoteCandidateId"] ?? ""));
+    const relayed = local?.["candidateType"] === "relay" || remote?.["candidateType"] === "relay";
     return { rttMs: rtt, transport: relayed ? "relay" : "p2p" };
   } catch {
     return empty;

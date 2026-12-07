@@ -12,47 +12,121 @@ export interface Stop {
   kind: StopKind;
   // false = güzergâhta kullanılmaz (admin panelinde tiki kaldırılmış)
   active: boolean;
+  // ROTA noktası için: bu durakların hepsi atlanırsa nokta da otomatik düşer
+  linkedTo?: string[];
 }
 
-const KEY = "acrob-stops-v16";
+const KEY = "acrob-stops-v21";
 
 // Sabit güzergâh — duraklar + ELOKTROLAND fabrika, aradaki ROTA noktaları OSRM'in
-// yol takibi için ipucu görevi görür.
-// active:false olan eski ROTA noktaları yedekte durur; 1. yolcu servise binmediği
-// günlerde admin panelinden tiklenip yeniler pasife alınabilir.
-const SEED: Array<Omit<Stop, "id" | "order" | "active"> & { active?: boolean }> = [
-  { name: "ROTA", lat: 39.9485, lng: 32.6681, kind: "waypoint" },
-  { name: "ROTA", lat: 39.9643, lng: 32.6355, kind: "waypoint", active: false },
-  { name: "ROTA", lat: 39.96957, lng: 32.61275, kind: "waypoint", active: false },
-  { name: "ROTA", lat: 39.981263, lng: 32.571191, kind: "waypoint", active: false },
-  { name: "ROTA", lat: 39.958, lng: 32.6214, kind: "waypoint" },
-  { name: "ROTA", lat: 39.9611, lng: 32.6035, kind: "waypoint" },
-  { name: "1.DURAK", lat: 39.9651, lng: 32.5972, kind: "stop" },
-  { name: "ROTA", lat: 39.968851, lng: 32.600958, kind: "waypoint" },
-  { name: "2.DURAK", lat: 39.99583, lng: 32.57631, kind: "stop" },
-  { name: "ROTA", lat: 39.9955, lng: 32.5803, kind: "waypoint" },
-  { name: "ROTA", lat: 39.996389, lng: 32.585908, kind: "waypoint" },
-  { name: "ROTA", lat: 39.9946, lng: 32.5881, kind: "waypoint" },
-  { name: "ROTA", lat: 39.9969, lng: 32.6024, kind: "waypoint" },
-  { name: "3.DURAK", lat: 39.9982, lng: 32.6217, kind: "stop" },
-  { name: "ROTA", lat: 39.992864, lng: 32.622163, kind: "waypoint" },
-  { name: "4.DURAK", lat: 39.9907, lng: 32.6395, kind: "stop" },
-  { name: "ROTA", lat: 39.985991, lng: 32.645096, kind: "waypoint" },
-  { name: "5.DURAK", lat: 39.981285, lng: 32.64852, kind: "stop" },
-  { name: "6.DURAK", lat: 39.9396, lng: 32.624, kind: "stop" },
-  { name: "7.DURAK", lat: 39.8674, lng: 32.6387, kind: "stop" },
-  { name: "8.DURAK", lat: 39.870005, lng: 32.642608, kind: "stop" },
-  { name: "9.DURAK", lat: 39.775938, lng: 32.672799, kind: "stop" },
-  { name: "25 SAAT FIRIN", lat: 39.801592, lng: 32.804863, kind: "stop" },
-  { name: "ELOKTROLAND", lat: 39.741392, lng: 32.809128, kind: "stop" },
+// yol takibi için ipucu görevi görür. `linkedTo` olan ROTA noktaları, bağlı
+// oldukları durakların HEPSİ o gün atlanınca güzergâhtan otomatik düşer.
+type Seed = Omit<Stop, "order" | "active"> & { active?: boolean };
+const SEED: Seed[] = [
+  { id: "baslangic", name: "30 Ağustos", lat: 39.941902, lng: 32.65765, kind: "stop" },
+  { id: "r-30-agustos", name: "ROTA", lat: 39.943943, lng: 32.658713, kind: "waypoint" },
+  { id: "r-baslangic", name: "ROTA", lat: 39.944461, lng: 32.662062, kind: "waypoint" },
+  { id: "r1", name: "ROTA", lat: 39.9485, lng: 32.6681, kind: "waypoint" },
+  { id: "r2", name: "ROTA", lat: 39.9643, lng: 32.6355, kind: "waypoint", active: false },
+  { id: "r3", name: "ROTA", lat: 39.96957, lng: 32.61275, kind: "waypoint", active: false },
+  { id: "r4", name: "ROTA", lat: 39.981263, lng: 32.571191, kind: "waypoint", active: false },
+  { id: "r5", name: "ROTA", lat: 39.958, lng: 32.6214, kind: "waypoint" },
+  { id: "r6", name: "ROTA", lat: 39.9611, lng: 32.6035, kind: "waypoint" },
+  { id: "pazar-sokak", name: "Pazar Sokak", lat: 39.9651, lng: 32.5972, kind: "stop" },
+  { id: "r8", name: "ROTA", lat: 39.9651, lng: 32.5972, kind: "waypoint" },
+  { id: "414-cadde", name: "414. Cadde", lat: 39.99583, lng: 32.57631, kind: "stop" },
+  {
+    id: "r10",
+    name: "ROTA",
+    lat: 39.9955,
+    lng: 32.5803,
+    kind: "waypoint",
+    linkedTo: ["414-cadde"],
+  },
+  {
+    id: "r11",
+    name: "ROTA",
+    lat: 39.996389,
+    lng: 32.585908,
+    kind: "waypoint",
+    linkedTo: ["414-cadde"],
+  },
+  {
+    id: "r12",
+    name: "ROTA",
+    lat: 39.9946,
+    lng: 32.5881,
+    kind: "waypoint",
+    linkedTo: ["414-cadde"],
+  },
+  {
+    id: "r13",
+    name: "ROTA",
+    lat: 39.9969,
+    lng: 32.6024,
+    kind: "waypoint",
+    linkedTo: ["414-cadde"],
+  },
+  { id: "lozan", name: "Lozan Barışı Caddesi", lat: 39.9887, lng: 32.6046, kind: "stop" },
+  { id: "bozhoyuk", name: "Bozhöyük Caddesi", lat: 39.9982, lng: 32.6217, kind: "stop" },
+  {
+    id: "r16",
+    name: "ROTA",
+    lat: 39.992864,
+    lng: 32.622163,
+    kind: "waypoint",
+    linkedTo: ["bozhoyuk"],
+  },
+  { id: "tbmm", name: "1. TBMM Caddesi", lat: 39.9907, lng: 32.6395, kind: "stop" },
+  {
+    id: "r18",
+    name: "ROTA",
+    lat: 39.985991,
+    lng: 32.645096,
+    kind: "waypoint",
+    linkedTo: ["tbmm", "selcuklular"],
+  },
+  { id: "selcuklular", name: "Selçuklular Caddesi", lat: 39.981285, lng: 32.64852, kind: "stop" },
+  { id: "ahi-mesud", name: "Ahi Mesud Bulvarı", lat: 39.9396, lng: 32.624, kind: "stop" },
+  {
+    id: "dumlupinar-1",
+    name: "Dumlupınar Bulvarı-1",
+    lat: 39.867778,
+    lng: 32.640146,
+    kind: "stop",
+  },
+  {
+    id: "dumlupinar-2",
+    name: "Dumlupınar Bulvarı-2",
+    lat: 39.870005,
+    lng: 32.642608,
+    kind: "stop",
+  },
+  { id: "tulumtas", name: "Tulumtaş Petrol", lat: 39.775938, lng: 32.672799, kind: "stop" },
+  { id: "25-saat-firin", name: "25 SAAT FIRIN", lat: 39.801592, lng: 32.804863, kind: "stop" },
+  { id: "eloktroland", name: "ELOKTROLAND", lat: 39.741392, lng: 32.809128, kind: "stop" },
 ];
 
 const DEFAULT_STOPS: Stop[] = SEED.map((s, i) => ({
   ...s,
-  id: `seed-${i + 1}`,
   order: i + 1,
   active: s.active ?? true,
 }));
+
+/**
+ * Bugünkü güzergâh: başlangıçtan itibaren, atlanan duraklar ve bağlı oldukları
+ * durakların hepsi atlanmış ROTA noktaları çıkarılır.
+ */
+export function resolveRoute(all: Stop[], startId: string, skipped: Set<string>): Stop[] {
+  const startIdx = all.findIndex((s) => s.id === startId);
+  const from = startIdx >= 0 ? all.slice(startIdx) : all;
+  const present = new Set(from.map((s) => s.id));
+  const off = (id: string) => skipped.has(id) || !present.has(id);
+  return from
+    .filter((s) => !skipped.has(s.id))
+    .filter((s) => !(s.linkedTo && s.linkedTo.length > 0 && s.linkedTo.every(off)))
+    .map((s, i) => ({ ...s, order: i + 1 }));
+}
 
 export function getStops(): Stop[] {
   if (typeof window === "undefined") return DEFAULT_STOPS;
@@ -111,7 +185,11 @@ export function moveStop(id: string, direction: "up" | "down"): Stop[] {
   if (idx === -1) return stops;
   const swap = direction === "up" ? idx - 1 : idx + 1;
   if (swap < 0 || swap >= stops.length) return stops;
-  [stops[idx], stops[swap]] = [stops[swap], stops[idx]];
+  const a = stops[idx];
+  const b = stops[swap];
+  if (!a || !b) return stops;
+  stops[idx] = b;
+  stops[swap] = a;
   const reordered = stops.map((s, i) => ({ ...s, order: i + 1 }));
   saveStops(reordered);
   return reordered;

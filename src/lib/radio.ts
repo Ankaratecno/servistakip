@@ -6,6 +6,8 @@ export interface RadioStatePayload {
   rider: string | null;
   index: number;
   total: number;
+  /** Yayının kimliği: hangi istasyon çalıyor (stations.ts). */
+  station?: string;
   ts: number;
 }
 

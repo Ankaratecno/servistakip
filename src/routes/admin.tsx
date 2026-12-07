@@ -345,6 +345,7 @@ function AdminApp() {
               busPosition={pendingPoint}
               routePath={routePath}
               onMapClick={handleMapClick}
+              flat
               className="h-full min-h-[400px] lg:min-h-[600px]"
             />
           </Suspense>

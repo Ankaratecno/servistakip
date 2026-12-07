@@ -18,6 +18,10 @@ export function randomJingleUrl(): string {
   return fileUrl(`jingle-${n}`);
 }
 
+export function stationJingleUrl(station: string): string {
+  return station === "enterasan" ? fileUrl("enteresan-radyo-jingle") : randomJingleUrl();
+}
+
 /** Verilen saate ait anons sesi (URL). */
 export function hourAnnouncementUrl(d = new Date()): string {
   const hh = String(d.getHours()).padStart(2, "0");

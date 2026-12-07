@@ -1,3 +1,4 @@
+import { DEFAULT_VEHICLE, isVehicleId } from "@/lib/vehicles";
 import { usePassedStops, useTrimmedRoutePath } from "@/lib/passed-stops";
 import { readLastKnown, saveLastKnown, type LastKnownState } from "@/lib/pwa";
 
@@ -22,6 +23,7 @@ import {
 } from "@/lib/peer-config";
 import { ClientOnly } from "@/components/ClientOnly";
 import { DRIVER_PEER_ID, SERVICE_INFO } from "@/lib/service-config";
+import { stationBadge } from "@/lib/stations";
 import { getActiveStops, type Stop } from "@/lib/stops";
 import { getRoute, getRouteEta, formatEta, type RouteEtaResult } from "@/lib/routing";
 import {
@@ -70,11 +72,12 @@ import DriverInfoBadge from "@/components/DriverInfoBadge";
 import { MAX_SONG_BYTES, sendSong, type SongAckPayload } from "@/lib/song-request";
 import WeatherCard from "@/components/WeatherCard";
 import { RequestDisplay } from "@/components/DriverRadio";
+import PassengerTelsiz from "@/components/PassengerTelsiz";
 import { applyDelta } from "@/lib/journey-log";
 import type { DayLog, JourneyDeltaPayload, JourneyPayload } from "@/lib/journey-log";
 
 const MapView = lazy(() => import("@/components/MapView"));
-import busPassengerIcon from "@/assets/crafter-a.svg";
+import { useFog } from "@/hooks/use-fog";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -108,6 +111,10 @@ interface DriverPayload {
   maxSpeedKmh?: number;
   heading: number | null;
   plate: string;
+  /** Şoförün garajda seçtiği araç */
+  vehicle?: string;
+  /** Şoför sürücü gözünde mi */
+  cockpit?: boolean;
   /** YAPILACAKLAR3 #1/#2: fix zamanı, paket yaşı ve kalibrasyon durumu */
   fixTs?: number;
   ageMs?: number;
@@ -126,6 +133,10 @@ interface DriverRoutePayload {
 }
 
 function PassengerPage() {
+  // Harita kodu giriş ekranındayken arka planda indirilir; harita açılınca beklenmez.
+  useEffect(() => {
+    void import("@/components/MapView");
+  }, []);
   return (
     <ClientOnly fallback={<LoadingShell />}>
       <PassengerGate />
@@ -308,6 +319,19 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
   const passedIds = usePassedStops(stops, busPos, null);
   const activeStops = useMemo(() => stops.filter((s) => !passedIds.has(s.id)), [stops, passedIds]);
   const activeRoutePath = useTrimmedRoutePath(routePath, busPos);
+  const rawVehicle = driver?.vehicle;
+  const driverVehicle = isVehicleId(rawVehicle) ? rawVehicle : DEFAULT_VEHICLE;
+  // Şoför sürücü gözüne geçince yolcu da geçer; yolcu "Haritaya dön" ile çıkabilir.
+  const driverCockpit = driver?.cockpit === true;
+  const [cockpitOn, setCockpitOn] = useState(false);
+  useEffect(() => {
+    setCockpitOn(driverCockpit);
+  }, [driverCockpit]);
+  const stopStripRef = useRef<HTMLDivElement>(null);
+  const activeStopKey = activeStops.map((s) => s.id).join(",");
+  useEffect(() => {
+    stopStripRef.current?.scrollTo({ left: 0, behavior: "smooth" });
+  }, [activeStopKey]);
 
   useEffect(() => {
     setBaseStops(getActiveStops());
@@ -911,7 +935,6 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
   const [etaLocal, setEtaLocal] = useState(false);
   const alertTrendRef = useRef(initialTrendState());
   const [alertHistory, setAlertHistory] = useState<AlertHistoryItem[]>([]);
-  const [flash, setFlash] = useState<{ title: string; body: string } | null>(null);
 
   useEffect(() => {
     setAlertOn(isApproachAlertOn());
@@ -968,11 +991,6 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
       applyRadioVolume();
     });
     notify(title, body);
-    // Kırmızı tam ekran uyarı yalnızca servis seçilen durağa ulaştığında gösterilir.
-    if (ev.stage === "door") {
-      setFlash({ title, body });
-      window.setTimeout(() => setFlash(null), 8000);
-    }
     // #40: uyarı geçmişi
     setAlertHistory((prev) =>
       pushAlertHistory(prev, {
@@ -1214,6 +1232,9 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
         </div>
         <div className="rounded-md border border-border p-3">
           <div className="hud-label mb-1">{SERVICE_INFO.plate}'te Şu An Çalıyor</div>
+          <div className="text-[11px] font-mono text-muted-foreground mb-1">
+            {stationBadge(radio?.station)}
+          </div>
           <RequestDisplay title={radio?.title ?? null} rider={radio?.rider ?? null} />
           {radioLive && (
             <div className="text-[11px] font-mono font-bold text-live live-blink mt-1">YAYINDA</div>
@@ -1265,6 +1286,13 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
           Aç"a dokunman gerekebilir.
         </p>
       </div>
+
+      <PassengerTelsiz
+        peerRef={peerRef}
+        connRef={connRef}
+        connected={status === "connected"}
+        label={riderName.trim() || (selectedStop ? `${selectedStop.name} yolcusu` : "Yolcu")}
+      />
 
       <div className="panel p-5">
         <div className="hud-label mb-3">Müzik İsteği Gönder</div>
@@ -1443,6 +1471,8 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
       ? "Şoför yayında değil · son bilinen servis konumuna göre · Open-Meteo"
       : "Şoför yayında değil · güzergâhın başlangıç noktasına göre · Open-Meteo";
 
+  const foggy = useFog(weatherPos);
+
   const bilgiTab = (
     <div>
       <WeatherCard position={weatherPos} subtitle={weatherSubtitle} />
@@ -1451,7 +1481,9 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
 
   const haritaTab = (
     <div className="relative h-[calc(100dvh-4rem-env(safe-area-inset-bottom))] min-h-[32rem] overflow-hidden bg-background">
-      <div className="absolute inset-x-0 top-0 bottom-[9.5rem] overflow-hidden">
+      <div
+        className={`absolute inset-x-0 top-0 overflow-hidden ${cockpitOn ? "bottom-0" : "bottom-[9.5rem]"}`}
+      >
         <ClientOnly fallback={null}>
           <Suspense fallback={null}>
             <MapView
@@ -1459,9 +1491,12 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
               selectedStopId={selectedStopId}
               busPosition={busPos}
               routePath={activeRoutePath}
+              vehicle={driverVehicle}
+              cockpitOn={cockpitOn}
+              onCockpitChange={setCockpitOn}
               busHeading={driver?.heading ?? null}
               busSpeedKmh={driver?.speedKmh ?? null}
-              busIconUrl={busPassengerIcon}
+              foggy={foggy}
               stopEta={mapStopEta}
               active={tab === 0}
               className="h-full"
@@ -1474,7 +1509,7 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
         className={`absolute left-3 top-5 z-[500] flex flex-col items-center justify-center rounded-full border border-primary/50 bg-card/95 text-primary shadow-lg backdrop-blur cursor-pointer transition-all duration-200 ${speedBig ? "h-16 w-16" : "h-12 w-12"}`}
       >
         <span
-          className={`font-black leading-none transition-all duration-200 ${speedBig ? "text-2xl" : "text-base"}`}
+          className={`font-black leading-none transition-all duration-200 ${speedBig ? "text-2xl" : "text-[20px]"}`}
         >
           {dataStale ? "—" : Math.round(driver?.speedKmh ?? 0)}
         </span>
@@ -1484,8 +1519,10 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
           km/s
         </span>
       </div>
-      <DriverInfoBadge />
-      <div className="absolute inset-x-0 bottom-0 z-[510] h-[9.5rem] bg-card/98 pt-3 shadow-[0_-12px_30px_oklch(0_0_0/0.25)]">
+      {!cockpitOn && <DriverInfoBadge />}
+      <div
+        className={`absolute inset-x-0 bottom-0 z-[510] h-[9.5rem] bg-card/98 ${cockpitOn ? "hidden" : ""} pt-3 shadow-[0_-12px_30px_oklch(0_0_0/0.25)]`}
+      >
         <div className="mb-2 flex items-center justify-between px-4 text-[10px] font-mono text-muted-foreground">
           <span>
             {stops
@@ -1498,13 +1535,17 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
           </span>
         </div>
         <div
+          ref={stopStripRef}
           className="flex touch-pan-x snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain px-4 pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           onTouchStart={(event) => event.stopPropagation()}
           onTouchEnd={(event) => event.stopPropagation()}
         >
-          {stops
+          {activeStops
             .filter((stop) => stop.kind === "stop")
-            .map((stop, index) => {
+            .map((stop) => {
+              const index = stops
+                .filter((item) => item.kind === "stop")
+                .findIndex((item) => item.id === stop.id);
               const stopEtaResult = allStopEtas[stop.id];
               const stopEtaText = stopEtaResult ? formatEta(stopEtaResult.durationS) : null;
               const selected = stop.id === selectedStopId;
@@ -1548,20 +1589,6 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
     <div className="min-h-screen flex flex-col">
       {/* Sekme değiştirince radyo susmasın: ses öğesi her zaman DOM'da kalır. */}
       <audio ref={radioAudioRef} autoPlay playsInline className="hidden" />
-
-      {/* #38: bildirim/titreşim olmayan cihazlarda (iOS) tam ekran görsel uyarı */}
-      {flash && (
-        <button
-          onClick={() => setFlash(null)}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-primary text-primary-foreground px-6 text-center animate-pulse"
-          aria-live="assertive"
-        >
-          <span className="text-5xl">🚨</span>
-          <span className="text-2xl font-black">{flash.title}</span>
-          <span className="text-base font-semibold">{flash.body}</span>
-          <span className="text-xs opacity-80 mt-2">kapatmak için dokun</span>
-        </button>
-      )}
 
       {/* YAPILACAKLAR3 #50: tek dokunuşla ilk kurulum */}
       {!onboarded && (

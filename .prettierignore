@@ -1,10 +1,10 @@
 node_modules
 dist
-dist-pages
-_site
 .output
 .vinxi
 pnpm-lock.yaml
 package-lock.json
 bun.lock
 routeTree.gen.ts
+dist-pages
+_site

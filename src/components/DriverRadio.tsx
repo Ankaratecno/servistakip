@@ -1,9 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import type Peer from "peerjs";
-import type { DataConnection } from "peerjs";
+import type { DataConnection, MediaConnection } from "peerjs";
+import {
+  canReceiveTelsiz,
+  openTelsizMicrophone,
+  telsizCue,
+  TELSIZ_CLOSE_MS,
+  TELSIZ_MAX_MS,
+} from "@/lib/telsiz";
 import type { RadioStatePayload } from "@/lib/radio";
 import { loadBuffer, playJingle } from "@/lib/jingle";
-import { hourAnnouncementUrl, randomJingleUrl, requestAnnouncementUrl } from "@/lib/voice-assets";
+import { hourAnnouncementUrl, stationJingleUrl, requestAnnouncementUrl } from "@/lib/voice-assets";
+import { shouldPlayStationJingle } from "@/lib/station-jingle";
 import {
   onRadioAnnouncement,
   queueRadioAnnouncement,
@@ -39,6 +47,7 @@ import {
   saveTracks,
   type LibraryState,
 } from "@/lib/driver-library";
+import { STATIONS, stationBadge, stationOf, type StationId } from "@/lib/stations";
 
 export function RequestDisplay({ title, rider }: { title: string | null; rider: string | null }) {
   const [showRider, setShowRider] = useState(false);
@@ -86,6 +95,10 @@ export default function DriverRadio({
   const [volume, setVolume] = useState(0.8);
   const [monitor, setMonitor] = useState(true);
   const [err, setErr] = useState<string | null>(null);
+  /** Şu an yayında olan istasyon (Elektro / Enterasan / Telsiz). */
+  const [station, setStation] = useState<StationId>("elektro");
+  const stationRef = useRef<StationId>("elektro");
+  stationRef.current = station;
   const jingleOn = true;
   const jingleEvery = 3;
   const hourlyOn = true;
@@ -221,6 +234,7 @@ export default function DriverRadio({
       rider: req ? `${riderLabel(req).toUpperCase()} İSTEĞİ` : null,
       index: idx,
       total: tracksRef.current.length,
+      station: stationRef.current,
       ts: Date.now(),
     });
   };
@@ -266,7 +280,7 @@ export default function DriverRadio({
       callEveryone();
       sendState(true, safe);
       setErr(null);
-      void saveLibraryState({
+      void saveLibraryState(stationRef.current, {
         trackId: track.id,
         index: safe,
         position: resume ? Math.max(0, resume.position - LIBRARY_REWIND_SEC) : 0,
@@ -288,85 +302,180 @@ export default function DriverRadio({
     if (el) el.volume = on ? 0.12 : 1;
   };
 
-  // ---- Telsiz: bas-konuş (şoför → tüm dinleyen yolcular) ----
-  const micStreamRef = useRef<MediaStream | null>(null);
-  const micGainRef = useRef<GainNode | null>(null);
+  // Two directions use separate media calls: passenger speech never enters the public broadcast.
+  const talkAbortRef = useRef<AbortController | null>(null);
+  const talkingRef = useRef(false);
+  const talkTimerRef = useRef<number | null>(null);
+  const duckTimerRef = useRef<number | null>(null);
+  const incomingRef = useRef<MediaConnection | null>(null);
+  const incomingStopRef = useRef<(() => void) | null>(null);
   const [talking, setTalking] = useState(false);
+  const [openingTalk, setOpeningTalk] = useState(false);
+  const [receiving, setReceiving] = useState<string | null>(null);
+  const [receiveBlocked, setReceiveBlocked] = useState(false);
+  const [listenReady, setListenReady] = useState(false);
   const [micErr, setMicErr] = useState<string | null>(null);
 
-  /** Yayın hattına kısa telsiz hışırtısı basar (yolcular da duyar). */
-  const squelchBurst = (durationMs: number, peak: number) => {
-    const ctx = ctxRef.current;
-    const out = gainRef.current;
-    if (!ctx || !out) return;
-    const dur = durationMs / 1000;
-    const frames = Math.max(1, Math.floor(ctx.sampleRate * dur));
-    const buffer = ctx.createBuffer(1, frames, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < frames; i += 1) data[i] = Math.random() * 2 - 1;
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    const band = ctx.createBiquadFilter();
-    band.type = "bandpass";
-    band.frequency.value = 1800;
-    band.Q.value = 0.9;
-    const gain = ctx.createGain();
-    const t = ctx.currentTime;
-    gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.exponentialRampToValueAtTime(peak, t + Math.min(0.03, dur / 3));
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(band).connect(gain).connect(out);
-    src.start(t);
-    src.stop(t + dur);
-  };
-
-  const startTalk = async () => {
-    if (talking) return;
-    setMicErr(null);
+  const enableTelsizListening = async () => {
     try {
       ensureGraph();
-      const ctx = ctxRef.current!;
-      const dest = destRef.current!;
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
-      micStreamRef.current = stream;
-      const src = ctx.createMediaStreamSource(stream);
-      const band = ctx.createBiquadFilter();
-      band.type = "bandpass";
-      band.frequency.value = 1700;
-      band.Q.value = 0.7;
-      const gain = ctx.createGain();
-      gain.gain.value = 1.4;
-      // Mikrofon sadece yayına gider (kendi hoparlörüne gitmez → uğuldama olmaz)
-      src.connect(band).connect(gain).connect(dest);
-      micGainRef.current = gain;
-      duck(true);
-      callEveryone();
-      squelchBurst(170, 0.12);
-      setTalking(true);
+      await ctxRef.current!.resume();
+      const ready = ctxRef.current!.state === "running";
+      setListenReady(ready);
+      setReceiveBlocked(!ready);
+      if (!ready) setMicErr("Telsiz sesi açılamadı. Bu düğmeye tekrar dokun.");
     } catch {
-      setMicErr("Mikrofon açılamadı. Tarayıcı izni verilmemiş olabilir.");
+      setMicErr("Telsiz sesi açılamadı. Tarayıcının ses iznini kontrol et.");
     }
   };
 
   const stopTalk = () => {
-    if (!talking) return;
+    talkAbortRef.current?.abort();
+    talkAbortRef.current = null;
+    if (talkTimerRef.current) clearTimeout(talkTimerRef.current);
+    talkTimerRef.current = null;
+    setOpeningTalk(false);
     setTalking(false);
-    micGainRef.current?.disconnect();
-    micGainRef.current = null;
-    micStreamRef.current?.getTracks().forEach((t) => t.stop());
-    micStreamRef.current = null;
-    squelchBurst(110, 0.08);
-    window.setTimeout(() => duck(false), 160);
+    if (!talkingRef.current) return;
+    talkingRef.current = false;
+    const ctx = ctxRef.current;
+    if (ctx && gainRef.current) telsizCue(ctx, gainRef.current, true);
+    duckTimerRef.current = window.setTimeout(() => {
+      duckTimerRef.current = null;
+      if (!incomingRef.current && !talkAbortRef.current) duck(false);
+    }, TELSIZ_CLOSE_MS);
   };
 
-  useEffect(
-    () => () => {
-      micStreamRef.current?.getTracks().forEach((t) => t.stop());
-    },
-    [],
-  );
+  const startTalk = async () => {
+    if (talkAbortRef.current || incomingRef.current) return;
+    const controller = new AbortController();
+    talkAbortRef.current = controller;
+    setOpeningTalk(true);
+    setMicErr(null);
+    try {
+      ensureGraph();
+      const ctx = ctxRef.current!;
+      await openTelsizMicrophone(ctx, destRef.current!, controller.signal);
+      if (controller.signal.aborted) return;
+      duck(true);
+      callEveryone();
+      telsizCue(ctx, gainRef.current!);
+      talkingRef.current = true;
+      setTalking(true);
+      setOpeningTalk(false);
+      talkTimerRef.current = window.setTimeout(() => {
+        stopTalk();
+        setMicErr("30 saniye doldu. Yeniden basarak konuşabilirsin.");
+      }, TELSIZ_MAX_MS);
+    } catch {
+      if (controller.signal.aborted) return;
+      stopTalk();
+      setMicErr("Mikrofon açılamadı. Tarayıcının mikrofon iznini kontrol et.");
+    }
+  };
+
+  const telsizPeer = peerRef.current;
+  useEffect(() => {
+    if (!telsizPeer) return;
+    const receiveCall = (call: MediaConnection) => {
+      const conn = Array.from(connectionsRef.current).find((c) => c.open && c.peer === call.peer);
+      if (call.metadata?.type !== "telsiz" || !conn) {
+        call.close();
+        return;
+      }
+      if (!canReceiveTelsiz(true, !!talkAbortRef.current, !!incomingRef.current)) {
+        conn.send({ type: "telsiz", status: "busy" });
+        call.close();
+        return;
+      }
+      incomingRef.current = call;
+      let source: MediaStreamAudioSourceNode | null = null;
+      let heard = false;
+      let done = false;
+      let audioContext: AudioContext | null = null;
+      const audioStateChanged = () => {
+        if (done || !audioContext) return;
+        const ready = audioContext.state === "running";
+        setListenReady(ready);
+        setReceiveBlocked(!ready);
+      };
+      const end = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timeout);
+        incomingRef.current = null;
+        incomingStopRef.current = null;
+        source?.disconnect();
+        audioContext?.removeEventListener("statechange", audioStateChanged);
+        call.close();
+        setReceiving(null);
+        setReceiveBlocked(false);
+        const ctx = ctxRef.current;
+        if (heard && ctx?.state === "running") telsizCue(ctx, ctx.destination, true);
+        if (!talkAbortRef.current) duck(false);
+      };
+      const timeout = window.setTimeout(end, TELSIZ_MAX_MS + 8000);
+      incomingStopRef.current = end;
+      call.on("stream", (stream) => {
+        if (done) return;
+        try {
+          ensureGraph();
+          const ctx = ctxRef.current!;
+          audioContext = ctx;
+          ctx.addEventListener("statechange", audioStateChanged);
+          source = ctx.createMediaStreamSource(stream);
+          source.connect(ctx.destination);
+          heard = true;
+          telsizCue(ctx, ctx.destination);
+          duck(true);
+          setReceiving(
+            typeof call.metadata?.label === "string" ? call.metadata.label.slice(0, 60) : "Yolcu",
+          );
+          audioStateChanged();
+          void ctx
+            .resume()
+            .then(audioStateChanged)
+            .catch(() => setReceiveBlocked(true));
+          if (conn.open) conn.send({ type: "telsiz", status: "ready" });
+          stream
+            .getTracks()
+            .forEach((track) => track.addEventListener("ended", end, { once: true }));
+        } catch {
+          end();
+        }
+      });
+      call.on("close", end);
+      call.on("error", end);
+      conn.on("close", end);
+      call.on("close", () => conn.off("close", end));
+      try {
+        call.answer();
+      } catch {
+        end();
+      }
+    };
+    telsizPeer.on("call", receiveCall);
+    return () => {
+      telsizPeer.off("call", receiveCall);
+      incomingStopRef.current?.();
+    };
+  }, [telsizPeer]);
+
+  useEffect(() => {
+    const hidden = () => {
+      if (document.hidden) stopTalk();
+    };
+    window.addEventListener("blur", stopTalk);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("blur", stopTalk);
+      document.removeEventListener("visibilitychange", hidden);
+      talkAbortRef.current?.abort();
+      if (talkTimerRef.current) clearTimeout(talkTimerRef.current);
+      if (duckTimerRef.current) clearTimeout(duckTimerRef.current);
+      incomingStopRef.current?.();
+    };
+  }, []);
 
   /**
    * #5: Anons/jingle sesleri internetten gelir. Bağlantı yoksa ya da yavaşsa
@@ -402,6 +511,7 @@ export default function DriverRadio({
       rider: null,
       index: indexRef.current,
       total: tracksRef.current.length,
+      station: stationRef.current,
       ts: Date.now(),
     });
     try {
@@ -456,6 +566,7 @@ export default function DriverRadio({
       rider: null,
       index: indexRef.current,
       total: tracksRef.current.length,
+      station: stationRef.current,
       ts: Date.now(),
     });
     try {
@@ -622,6 +733,10 @@ export default function DriverRadio({
     } else {
       playedCountRef.current += 1;
     }
+    if (stationRef.current === "enterasan") {
+      await drainAnnouncementsRef.current();
+      await runJingle(stationJingleUrl("enterasan"), false, stationOf("enterasan").jingleLabel);
+    }
     const pending = queueRef.current[0];
     if (autoRequestsRef.current && pending) {
       await playRequest(pending);
@@ -630,8 +745,21 @@ export default function DriverRadio({
     // Durak anonsları jingle'dan önceliklidir; ikisi üst üste binmez.
     const announced = await drainAnnouncementsRef.current();
     const every = Math.max(1, jingleEveryRef.current);
-    if (!announced && jingleOnRef.current && playedCountRef.current % every === 0) {
-      await runJingle(randomJingleUrl(), false, "🎙 ELEKTRO RADYO");
+    if (
+      stationRef.current !== "enterasan" &&
+      shouldPlayStationJingle(
+        stationRef.current,
+        playedCountRef.current,
+        every,
+        announced,
+        jingleOnRef.current,
+      )
+    ) {
+      await runJingle(
+        stationJingleUrl(stationRef.current),
+        false,
+        stationOf(stationRef.current).jingleLabel,
+      );
     }
     next();
   };
@@ -708,7 +836,7 @@ export default function DriverRadio({
       // Şoför listesi: o an çalan parça ve kaldığı saniye de kalıcı olarak not edilir.
       const track = tracksRef.current[indexRef.current];
       if (!track) return;
-      void saveLibraryState({
+      void saveLibraryState(stationRef.current, {
         trackId: track.id,
         index: indexRef.current,
         position: el.currentTime,
@@ -718,24 +846,63 @@ export default function DriverRadio({
     return () => window.clearInterval(id);
   }, []);
 
+  /**
+   * Bir istasyonun çalma listesini depodan yükler: eski listenin nesne
+   * adreslerini bırakır, o istasyonun parçalarını ve kaldığı yeri geri koyar.
+   */
+  const loadStationTracks = async (id: StationId) => {
+    const [stored, state] = await Promise.all([listTracks(id), loadLibraryState(id)]);
+    tracksRef.current.forEach((t) => {
+      try {
+        URL.revokeObjectURL(t.url);
+      } catch {
+        /* ignore */
+      }
+    });
+    const restored: Track[] = stored.map((s) => ({
+      id: s.id,
+      name: s.name,
+      url: URL.createObjectURL(s.blob),
+    }));
+    tracksRef.current = restored;
+    setTracks(restored);
+    const at = state ? restored.findIndex((t) => t.id === state.trackId) : -1;
+    const startIndex = at >= 0 ? at : 0;
+    indexRef.current = startIndex;
+    setIndex(startIndex);
+    libResumeRef.current = state && at >= 0 ? state : null;
+    return { state, at, startIndex };
+  };
+  const loadStationTracksRef = useRef(loadStationTracks);
+  loadStationTracksRef.current = loadStationTracks;
+
+  /**
+   * İstasyon değişimi: müzik durur, yeni istasyonun listesi ve kaldığı yer
+   * yüklenir. Telsiz seçilirse müzik çalmaz, yalnızca anons hattı açık kalır.
+   */
+  const switchStation = async (id: StationId) => {
+    if (id === stationRef.current || busyRef.current) return;
+    const el = audioRef.current;
+    if (el && !el.paused) el.pause();
+    wantPlayRef.current = false;
+    setPlaying(false);
+    setPlaybackState(false);
+    stationRef.current = id;
+    setStation(id);
+    await loadStationTracksRef.current(id);
+    sendState(false, indexRef.current);
+    setErr(null);
+    if (id === "enterasan") {
+      await runJingle(stationJingleUrl(id), false, stationOf(id).jingleLabel);
+    }
+  };
+
   // Açılışta: cihazda saklı çalma listesini geri yükle, kaldığı yerden devam et.
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const [stored, state] = await Promise.all([listTracks(), loadLibraryState()]);
-      if (cancelled || stored.length === 0) return;
-      const restored: Track[] = stored.map((s) => ({
-        id: s.id,
-        name: s.name,
-        url: URL.createObjectURL(s.blob),
-      }));
-      tracksRef.current = restored;
-      setTracks(restored);
-      const at = state ? restored.findIndex((t) => t.id === state.trackId) : -1;
-      const startIndex = at >= 0 ? at : 0;
-      indexRef.current = startIndex;
-      setIndex(startIndex);
-      if (state && at >= 0) libResumeRef.current = state;
+      const { state, at, startIndex } = await loadStationTracksRef.current(stationRef.current);
+      if (cancelled) return;
       // Yolcu isteği yayına girdiyse ya da bir şey çalıyorsa araya girilmez.
       const el = audioRef.current;
       if (nowRequestRef.current || busyRef.current || (el && !el.paused)) return;
@@ -955,6 +1122,7 @@ export default function DriverRadio({
         mime: t.file.type || "audio/mpeg",
         ts: Date.now(),
         blob: t.file,
+        station: stationRef.current,
       })),
     );
     const plain = added.map((t) => ({ id: t.id, name: t.name, url: t.url }));
@@ -996,39 +1164,73 @@ export default function DriverRadio({
     setTracks([]);
     setIndex(0);
     libResumeRef.current = null;
-    void clearTracks();
+    void clearTracks(stationRef.current);
   };
 
   const current = tracks[index] ?? null;
+  const talkOnly = stationOf(station).talkOnly;
 
   return (
     <div className="panel p-5">
       <div className="flex items-center justify-between mb-3">
         <div className="hud-label">Servis Radyosu</div>
         <div className="text-[11px] font-mono text-muted-foreground">
-          {tracks.length} PARÇA · {listeningCount}/{connectionsRef.current.size} DİNLİYOR
+          {talkOnly ? "ANONS HATTI" : `${tracks.length} PARÇA`} · {listeningCount}/
+          {connectionsRef.current.size} DİNLİYOR
         </div>
       </div>
 
-      <label className="block">
-        <span className="sr-only">Müzik dosyaları seç</span>
-        <input
-          type="file"
-          accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus,.wma"
-          multiple
-          onChange={(e) => {
-            onFiles(e.target.files);
-            e.target.value = "";
-          }}
-          className="w-full text-sm file:mr-3 file:px-4 file:py-2 file:rounded-md file:border-0 file:bg-primary file:text-primary-foreground file:font-semibold text-muted-foreground"
-        />
-      </label>
-      <p className="text-xs text-muted-foreground mt-2">
-        USB'den telefona kopyaladığın MP3'leri seç; yayın açıkken tüm yolcular canlı dinler.
-      </p>
+      {/* İstasyon seçimi: Elektro Radyo · Enterasan Radyo · Telsiz */}
+      <div className="mb-4 grid grid-cols-3 gap-2">
+        {STATIONS.map((s) => {
+          const on = s.id === station;
+          return (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => void switchStation(s.id)}
+              aria-pressed={on}
+              className={`rounded-md border px-2 py-2 text-left transition ${
+                on ? "border-primary bg-primary/10" : "border-border hover:bg-muted/40"
+              }`}
+            >
+              <span
+                className="block font-mono text-[10px] leading-none"
+                style={{ color: on ? s.accent : undefined }}
+              >
+                {s.callSign}
+              </span>
+              <span className="mt-1 block truncate text-xs font-bold">{s.short}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {!talkOnly && (
+        <>
+          <label className="block">
+            <span className="sr-only">Müzik dosyaları seç</span>
+            <input
+              type="file"
+              accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus,.wma"
+              multiple
+              onChange={(e) => {
+                onFiles(e.target.files);
+                e.target.value = "";
+              }}
+              className="w-full text-sm file:mr-3 file:px-4 file:py-2 file:rounded-md file:border-0 file:bg-primary file:text-primary-foreground file:font-semibold text-muted-foreground"
+            />
+          </label>
+          <p className="text-xs text-muted-foreground mt-2">
+            USB'den telefona kopyaladığın MP3'leri seç; yayın açıkken tüm yolcular canlı dinler.
+          </p>
+        </>
+      )}
 
       <div className="mt-4 rounded-md border border-border bg-card/80 p-4">
         <div className="text-[11px] font-mono text-muted-foreground mb-2">
+          {stationBadge(station)}
+          {" · "}
           {onAir ? "JINGLE" : nowRequest ? "İSTEK YAYINDA" : playing ? "YAYINDA" : "DURAKLATILDI"}
           {tracks.length > 0 && ` · ${index + 1}/${tracks.length}`}
         </div>
@@ -1057,17 +1259,55 @@ export default function DriverRadio({
 
       {/* Telsiz: basılı tut, konuş — tüm dinleyen yolcular duyar */}
       <div className="mt-3 rounded-md border border-border p-3">
-        <div className="hud-label mb-2">Telsiz · Yolculara Anons</div>
+        <div className="hud-label mb-2">Çift Taraflı Telsiz</div>
+        <div role="status" className="text-xs font-mono mb-3 text-muted-foreground">
+          {receiving
+            ? `RX · ${receiving}`
+            : talking
+              ? "TX · YOLCULARA CANLI SES"
+              : openingTalk
+                ? "MİKROFON AÇILIYOR…"
+                : "HAT HAZIR · YOLCULARA ANONS"}
+        </div>
         <button
           type="button"
+          className="mb-3 w-full rounded-md border border-border py-3 text-sm font-bold"
+          onClick={() => void enableTelsizListening()}
+        >
+          {listenReady && !receiveBlocked ? "🔊 TELSİZ DİNLEME AÇIK" : "🔊 TELSİZ DİNLEMEYİ AÇ"}
+        </button>
+        {receiveBlocked && (
+          <p role="alert" className="mb-3 text-xs text-destructive">
+            Yolcunun sesi geldi ama tarayıcı sesi durdurdu. Telsiz dinlemeyi aç düğmesine dokun.
+          </p>
+        )}
+        <button
+          type="button"
+          disabled={receiving !== null}
+          aria-pressed={talking}
           onPointerDown={(e) => {
+            if (e.button !== 0) return;
             e.preventDefault();
+            e.currentTarget.setPointerCapture(e.pointerId);
             void startTalk();
           }}
           onPointerUp={stopTalk}
-          onPointerLeave={stopTalk}
           onPointerCancel={stopTalk}
-          className={`w-full select-none rounded-md py-4 text-base font-bold transition ${
+          onLostPointerCapture={stopTalk}
+          onKeyDown={(e) => {
+            if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+              e.preventDefault();
+              void startTalk();
+            }
+          }}
+          onKeyUp={(e) => {
+            if (e.key === " " || e.key === "Enter") {
+              e.preventDefault();
+              stopTalk();
+            }
+          }}
+          onBlur={stopTalk}
+          className={`w-full select-none rounded-md py-4 text-base font-bold transition disabled:opacity-50 ${
             talking
               ? "bg-destructive text-destructive-foreground"
               : "bg-primary text-primary-foreground hover:bg-primary/90"
@@ -1077,34 +1317,37 @@ export default function DriverRadio({
           {talking ? "🎙 KONUŞ · YAYINDA" : "🎙 BASILI TUT & KONUŞ"}
         </button>
         <p className="mt-2 text-[11px] text-muted-foreground">
-          Basılı tuttuğun sürece müzik kısılır, sesin telsiz hışırtısıyla tüm yolculara gider.
+          Basınca hışırtı, bırakınca “dı-lı-lı” ve kapanış hışırtısı. Sesin radyoyu dinleyen
+          yolculara gider; yolcu konuşurken yalnızca sen duyarsın. Tek konuşma en fazla 30 saniye.
         </p>
         {micErr && <p className="mt-2 text-xs text-destructive">{micErr}</p>}
       </div>
 
-      <div className="grid grid-cols-3 gap-2 mt-3">
-        <button
-          onClick={prev}
-          disabled={tracks.length === 0}
-          className="py-2.5 rounded-md border border-border font-semibold hover:bg-muted/50 disabled:opacity-40"
-        >
-          ⏮ Önceki
-        </button>
-        <button
-          onClick={toggle}
-          disabled={tracks.length === 0}
-          className="py-2.5 rounded-md bg-primary text-primary-foreground font-bold hover:bg-primary/90 disabled:opacity-40"
-        >
-          {playing ? "⏸ Duraklat" : "▶ Çal"}
-        </button>
-        <button
-          onClick={next}
-          disabled={tracks.length === 0}
-          className="py-2.5 rounded-md border border-border font-semibold hover:bg-muted/50 disabled:opacity-40"
-        >
-          ⏭ Sonraki
-        </button>
-      </div>
+      {!talkOnly && (
+        <div className="grid grid-cols-3 gap-2 mt-3">
+          <button
+            onClick={prev}
+            disabled={tracks.length === 0}
+            className="py-2.5 rounded-md border border-border font-semibold hover:bg-muted/50 disabled:opacity-40"
+          >
+            ⏮ Önceki
+          </button>
+          <button
+            onClick={toggle}
+            disabled={tracks.length === 0}
+            className="py-2.5 rounded-md bg-primary text-primary-foreground font-bold hover:bg-primary/90 disabled:opacity-40"
+          >
+            {playing ? "⏸ Duraklat" : "▶ Çal"}
+          </button>
+          <button
+            onClick={next}
+            disabled={tracks.length === 0}
+            className="py-2.5 rounded-md border border-border font-semibold hover:bg-muted/50 disabled:opacity-40"
+          >
+            ⏭ Sonraki
+          </button>
+        </div>
+      )}
 
       <div className="flex items-center gap-3 mt-4">
         <span className="hud-label">Ses</span>

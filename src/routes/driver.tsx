@@ -1,4 +1,6 @@
 import { loadResume, saveResume, clearResume, type ResumePoint } from "@/lib/resume";
+import Garage from "@/components/Garage";
+import { readVehicle, saveVehicle, type VehicleId } from "@/lib/vehicles";
 import { usePassedStops, useTrimmedRoutePath } from "@/lib/passed-stops";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -22,7 +24,7 @@ import { ClientOnly } from "@/components/ClientOnly";
 import { Button } from "@/components/ui/button";
 import { DRIVER_PEER_ID, SERVICE_INFO } from "@/lib/service-config";
 import { DRIVER_SESSION_KEY, checkDriverPassword } from "@/lib/driver-auth";
-import { getStops, type Stop } from "@/lib/stops";
+import { getStops, resolveRoute, type Stop } from "@/lib/stops";
 import { formatEta, getRoute, getRouteEta, type RouteEtaResult } from "@/lib/routing";
 import {
   beep,
@@ -119,7 +121,7 @@ const DRIVER_TABS = [
 
 const MapView = lazy(() => import("@/components/MapView"));
 const DriverRadio = lazy(() => import("@/components/DriverRadio"));
-import busDriverIcon from "@/assets/crafter-b.svg";
+import { useFog } from "@/hooks/use-fog";
 
 export const Route = createFileRoute("/driver")({
   head: () => ({
@@ -152,13 +154,18 @@ export const Route = createFileRoute("/driver")({
 });
 
 function DriverGate() {
+  // Harita kodu giriş ekranındayken arka planda indirilir; harita açılınca beklenmez.
+  useEffect(() => {
+    void import("@/components/MapView");
+  }, []);
   const [unlocked, setUnlocked] = useState(
     () => sessionStorage.getItem(DRIVER_SESSION_KEY) === "1",
   );
+  const [justUnlocked, setJustUnlocked] = useState(false);
   const [pw, setPw] = useState("");
   const [err, setErr] = useState<string | null>(null);
 
-  if (unlocked) return <DriverApp />;
+  if (unlocked) return <DriverApp openGarageOnStart={justUnlocked} />;
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4">
@@ -167,6 +174,7 @@ function DriverGate() {
           e.preventDefault();
           if (checkDriverPassword(pw)) {
             sessionStorage.setItem(DRIVER_SESSION_KEY, "1");
+            setJustUnlocked(true);
             setUnlocked(true);
           } else {
             setErr("Şifre hatalı.");
@@ -217,6 +225,7 @@ interface PositionPayload {
   maxSpeedKmh: number;
   heading: number | null;
   plate: string;
+  vehicle: VehicleId;
   accuracyM: number;
   calibrating: boolean;
   fixTs: number;
@@ -235,7 +244,15 @@ function countLivePeers(conns: Iterable<{ peer: string; open?: boolean }>): numb
   return ids.size;
 }
 
-function DriverApp() {
+function DriverApp({ openGarageOnStart }: { openGarageOnStart: boolean }) {
+  const [vehicle, setVehicle] = useState<VehicleId>(() => readVehicle());
+  const vehicleRef = useRef(vehicle);
+  vehicleRef.current = vehicle;
+  const [cockpitOn, setCockpitOn] = useState(false);
+  const cockpitOnRef = useRef(false);
+  cockpitOnRef.current = cockpitOn;
+  const [garageOpen, setGarageOpen] = useState(openGarageOnStart);
+  const stopStripRef = useRef<HTMLDivElement>(null);
   const [tab, setTab] = useState(0);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const swipeBlockedRef = useRef(false);
@@ -363,12 +380,10 @@ function DriverApp() {
   }, [allStops, startStopId]);
 
   // Şoförün bugün için seçtiği aktif güzergâh (atlanan durak/rota noktaları çıkarılmış)
-  const stops = useMemo<Stop[]>(() => {
-    const startIdx = allStops.findIndex((s) => s.id === startStopId);
-    const from = startIdx >= 0 ? allStops.slice(startIdx) : allStops;
-    const kept = from.filter((s) => !skipped.has(s.id));
-    return kept.map((s, i) => ({ ...s, order: i + 1 }));
-  }, [allStops, startStopId, skipped]);
+  const stops = useMemo<Stop[]>(
+    () => resolveRoute(allStops, startStopId, skipped),
+    [allStops, startStopId, skipped],
+  );
 
   const stopsRef = useRef<Stop[]>(stops);
   stopsRef.current = stops;
@@ -377,17 +392,19 @@ function DriverApp() {
   const busPos = position
     ? { lat: position.coords.latitude, lng: position.coords.longitude }
     : null;
+  const foggy = useFog(busPos);
   const passedIds = usePassedStops(stops, busPos, position?.coords.accuracy ?? null);
   const activeStops = useMemo(() => stops.filter((s) => !passedIds.has(s.id)), [stops, passedIds]);
   // 17. madde: rota kırpma artık throttle'lı ve son indeksten devam ediyor
   const activeRoutePath = useTrimmedRoutePath(routePath, busPos);
 
   useEffect(() => {
-    const visibleStops = stops.filter((stop) => stop.kind === "stop");
+    const visibleStops = activeStops.filter((stop) => stop.kind === "stop");
     if (!visibleStops.some((stop) => stop.id === selectedMapStopId)) {
       setSelectedMapStopId(visibleStops[0]?.id ?? null);
+      stopStripRef.current?.scrollTo({ left: 0, behavior: "smooth" });
     }
-  }, [stops, selectedMapStopId]);
+  }, [activeStops, selectedMapStopId]);
 
   // Yolcu ekranıyla aynı güzergâh servisini kullan: ara duraklar ve bekleme süreleri dahildir.
   useEffect(() => {
@@ -697,6 +714,8 @@ function DriverApp() {
       maxSpeedKmh: statsRef.current.maxSpeedKmh,
       heading: pos.coords.heading,
       plate: SERVICE_INFO.plate,
+      vehicle: vehicleRef.current,
+      cockpit: cockpitOnRef.current,
       accuracyM: pos.coords.accuracy,
       calibrating: res.calibrating,
       // YAPILACAKLAR3 #1/#2: fix zamanı ve veri yaşı yolcuya gider
@@ -1419,6 +1438,16 @@ function DriverApp() {
 
   return (
     <div className="min-h-screen flex flex-col">
+      {garageOpen && (
+        <Garage
+          initial={vehicle}
+          onSelect={(id) => {
+            saveVehicle(id);
+            setVehicle(id);
+            setGarageOpen(false);
+          }}
+        />
+      )}
       <header
         className={`border-b border-border bg-card/50 backdrop-blur ${running && tab !== 1 ? "hidden" : "block"}`}
       >
@@ -1429,6 +1458,13 @@ function DriverApp() {
           <div className="flex-1 text-center">
             <h1 className="text-lg font-bold">ŞOFÖR PANELİ</h1>
           </div>
+          <button
+            type="button"
+            onClick={() => setGarageOpen(true)}
+            className="hud-label rounded-md border border-border px-3 py-2 hover:text-primary"
+          >
+            Garaj
+          </button>
           <DataSheet
             day={day}
             history
@@ -1498,6 +1534,7 @@ function DriverApp() {
                 setStartStopId={setStartStopId}
                 skipped={skipped}
                 setSkipped={setSkipped}
+                riderGroups={riderGroups}
               />
             </div>
 
@@ -1583,29 +1620,6 @@ function DriverApp() {
               </div>
             </div>
 
-            {/* SERVİSTE: hangi durakta kaç yolcu takip ediyor */}
-            <div className={tab === 1 ? "panel p-4 animate-in fade-in duration-200" : "hidden"}>
-              <div className="flex items-center justify-between mb-2">
-                <div className="hud-label">Serviste · takip eden duraklar</div>
-                <div className="text-xs font-mono text-muted-foreground">{riders.length} yolcu</div>
-              </div>
-              {riderGroups.length === 0 ? (
-                <div className="text-xs text-muted-foreground">Henüz takip eden yolcu yok.</div>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {riderGroups.map((g) => (
-                    <div
-                      key={g.stopId}
-                      className="flex items-center gap-2 rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5"
-                    >
-                      <span className="text-sm font-semibold">{g.stopName}</span>
-                      <span className="text-xs font-mono text-primary">×{g.count}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
             <div className={tab === 1 ? "panel p-5 animate-in fade-in duration-200" : "hidden"}>
               <StopPlanner
                 realStops={realStops}
@@ -1613,6 +1627,7 @@ function DriverApp() {
                 setStartStopId={setStartStopId}
                 skipped={skipped}
                 setSkipped={setSkipped}
+                riderGroups={riderGroups}
               />
               <p className="text-xs text-muted-foreground mt-3">
                 Buradaki değişiklikler anında tüm yolculara gönderilir; süre ve harita güncellenir.
@@ -1772,15 +1787,20 @@ function DriverApp() {
                   : "hidden"
               }
             >
-              <div className="absolute inset-x-0 top-0 bottom-[9.5rem] overflow-hidden">
+              <div
+                className={`absolute inset-x-0 top-0 overflow-hidden ${cockpitOn ? "bottom-0" : "bottom-[9.5rem]"}`}
+              >
                 <Suspense fallback={null}>
                   <MapView
                     stops={activeStops}
                     busPosition={busPos}
                     routePath={activeRoutePath}
+                    vehicle={vehicle}
+                    cockpitOn={cockpitOn}
+                    onCockpitChange={setCockpitOn}
                     busHeading={liveHeading}
                     busSpeedKmh={liveSpeed}
-                    busIconUrl={busDriverIcon}
+                    foggy={foggy}
                     selectedStopId={selectedMapStopId}
                     stopEta={selectedMapStopEta}
                     active={tab === 0}
@@ -1788,13 +1808,23 @@ function DriverApp() {
                   />
                 </Suspense>
               </div>
-              <DriverInfoBadge />
+              {!cockpitOn && <DriverInfoBadge />}
+              {cockpitOn && (
+                <div
+                  className="absolute right-3 top-5 z-[500] flex h-12 w-12 flex-col items-center justify-center rounded-full border border-primary/50 bg-card/95 text-primary shadow-lg backdrop-blur"
+                  aria-label={`${riders.length} yolcu takip ediyor`}
+                  title="Seni takip eden yolcu"
+                >
+                  <span className="text-[20px] font-black leading-none">{riders.length}</span>
+                  <span className="text-[8px] font-bold uppercase leading-none">yolcu</span>
+                </div>
+              )}
               <div
                 onClick={() => setSpeedBig((v) => !v)}
                 className={`absolute left-3 top-5 z-[500] flex flex-col items-center justify-center rounded-full border border-primary/50 bg-card/95 text-primary shadow-lg backdrop-blur cursor-pointer transition-all duration-200 ${speedBig ? "h-16 w-16" : "h-12 w-12"}`}
               >
                 <span
-                  className={`font-black leading-none transition-all duration-200 ${speedBig ? "text-2xl" : "text-base"}`}
+                  className={`font-black leading-none transition-all duration-200 ${speedBig ? "text-2xl" : "text-[20px]"}`}
                 >
                   {Math.round(speedKmh)}
                 </span>
@@ -1804,7 +1834,9 @@ function DriverApp() {
                   km/s
                 </span>
               </div>
-              <div className="absolute inset-x-0 bottom-0 z-[510] h-[9.5rem] bg-card/98 pt-3 shadow-[0_-12px_30px_oklch(0_0_0/0.25)]">
+              <div
+                className={`absolute inset-x-0 bottom-0 z-[510] h-[9.5rem] bg-card/98 ${cockpitOn ? "hidden" : ""} pt-3 shadow-[0_-12px_30px_oklch(0_0_0/0.25)]`}
+              >
                 <div className="mb-2 flex items-center justify-between px-4 text-[10px] font-mono text-muted-foreground">
                   <span>
                     {stops
@@ -1817,13 +1849,17 @@ function DriverApp() {
                   </span>
                 </div>
                 <div
+                  ref={stopStripRef}
                   className="flex touch-pan-x snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain px-4 pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                   onTouchStart={(event) => event.stopPropagation()}
                   onTouchEnd={(event) => event.stopPropagation()}
                 >
-                  {stops
+                  {activeStops
                     .filter((stop) => stop.kind === "stop")
-                    .map((stop, index) => {
+                    .map((stop) => {
+                      const index = stops
+                        .filter((item) => item.kind === "stop")
+                        .findIndex((item) => item.id === stop.id);
                       const stopEta = mapStopEtas[stop.id];
                       const stopEtaText = stopEta ? formatEta(stopEta.durationS) : null;
                       const selected = stop.id === selectedMapStopId;
@@ -1939,14 +1975,19 @@ function StopPlanner({
   setStartStopId,
   skipped,
   setSkipped,
+  riderGroups,
 }: {
   realStops: Stop[];
   startStopId: string;
   setStartStopId: (id: string) => void;
   skipped: Set<string>;
   setSkipped: (s: Set<string>) => void;
+  riderGroups: { stopId: string; count: number }[];
 }) {
-  const startIdx = realStops.findIndex((s) => s.id === startStopId);
+  // Şoför yalnızca durakları görür; ROTA noktaları arka planda otomatik yönetilir.
+  const onlyStops = realStops.filter((s) => s.kind === "stop");
+  const startIdx = onlyStops.findIndex((s) => s.id === startStopId);
+  const riderCount = (id: string) => riderGroups.find((g) => g.stopId === id)?.count ?? 0;
   const toggle = (id: string) => {
     const next = new Set(skipped);
     if (next.has(id)) next.delete(id);
@@ -1955,59 +1996,56 @@ function StopPlanner({
   };
   return (
     <div>
-      <label className="hud-label block mb-2">Bugün Hangi Noktadan Başlıyorsun?</label>
+      <label className="hud-label block mb-2">Başlangıç</label>
       <select
         value={startStopId}
         onChange={(e) => {
           setStartStopId(e.target.value);
-          const idx = realStops.findIndex((s) => s.id === e.target.value);
-          // Başlangıçtan önceki noktalar zaten güzergâhtan düşer, atlama işaretlerini temizle
+          const idx = onlyStops.findIndex((s) => s.id === e.target.value);
           const next = new Set(skipped);
-          realStops.slice(0, Math.max(idx, 0)).forEach((s) => next.delete(s.id));
+          onlyStops.slice(0, Math.max(idx, 0)).forEach((s) => next.delete(s.id));
           setSkipped(next);
         }}
-        className="w-full bg-input border border-border rounded-md px-3 py-3 font-semibold focus:outline-none focus:ring-2 focus:ring-primary"
+        className="w-full bg-input border border-border rounded-md px-3 py-2.5 font-semibold focus:outline-none focus:ring-2 focus:ring-primary"
       >
-        {realStops.map((s, i) => (
+        {onlyStops.map((s, i) => (
           <option key={s.id} value={s.id}>
-            {i + 1}. {s.kind === "stop" ? "" : "• "}
-            {s.name} ({s.lat.toFixed(4)}, {s.lng.toFixed(4)})
+            {i}. {s.name}
           </option>
         ))}
       </select>
 
-      <div className="hud-label mt-5 mb-2">Uğramayacağın Durak / Rota Noktalarını İşaretle</div>
-
-      <div className="flex flex-col gap-1 max-h-64 overflow-y-auto pr-1">
-        {realStops.map((s, i) => {
+      <div className="hud-label mt-4 mb-2">Duraklar · gelmeyen durağa dokun</div>
+      <div className="grid grid-cols-2 gap-2">
+        {onlyStops.map((s, i) => {
           const before = startIdx >= 0 && i < startIdx;
-          const isLast = i === realStops.length - 1;
+          const isLast = i === onlyStops.length - 1;
           const off = before || skipped.has(s.id);
+          const count = riderCount(s.id);
+          const locked = before || isLast;
           return (
-            <label
+            <button
               key={s.id}
-              className={`flex items-center gap-3 px-3 py-2 rounded-md border ${
-                off ? "border-border/50 opacity-50" : "border-border"
-              } ${before || isLast ? "cursor-not-allowed" : "cursor-pointer hover:bg-muted/40"}`}
+              type="button"
+              disabled={locked}
+              aria-pressed={!off}
+              onClick={() => toggle(s.id)}
+              className={`relative min-w-0 text-left rounded-lg border px-3 py-2.5 transition-colors ${
+                off
+                  ? "border-border/40 bg-muted/20 text-muted-foreground line-through opacity-50"
+                  : count > 0
+                    ? "border-green-500/60 bg-green-500/15"
+                    : "border-border bg-card"
+              } ${locked ? "cursor-not-allowed" : "active:scale-[0.98]"}`}
             >
-              <input
-                type="checkbox"
-                checked={!off}
-                disabled={before || isLast}
-                onChange={() => toggle(s.id)}
-                className="w-4 h-4 accent-primary"
-              />
-              <span className="text-sm font-semibold flex-1">
-                {i + 1}. {s.name}
-                <span className="ml-2 text-[10px] font-mono text-muted-foreground">
-                  {s.kind === "stop" ? "DURAK" : "ROTA"} · {s.lat.toFixed(4)}, {s.lng.toFixed(4)}
+              <div className="text-[10px] font-mono text-muted-foreground">{i}</div>
+              <div className="text-sm font-semibold leading-tight truncate">{s.name}</div>
+              {count > 0 && !off && (
+                <span className="absolute top-1.5 right-1.5 rounded-full bg-green-500 px-1.5 text-[10px] font-bold text-black">
+                  ×{count}
                 </span>
-              </span>
-
-              <span className="text-[11px] font-mono text-muted-foreground">
-                {before ? "BAŞLANGIÇ ÖNCESİ" : off ? "ATLANDI" : "UĞRANACAK"}
-              </span>
-            </label>
+              )}
+            </button>
           );
         })}
       </div>

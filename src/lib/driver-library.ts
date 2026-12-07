@@ -3,15 +3,23 @@
 // şoförün kendi eklediği dosyalar için: dosyaların kendisi (blob), liste
 // sırası, o an çalan parça ve kaldığı saniye cihazın IndexedDB deposunda
 // saklanır. Sayfa yenilense, bağlantı kopsa da liste sıfırlanmaz.
+//
+// Her istasyonun (Elektro Radyo, Enterasan Radyo — stations.ts) kendi listesi
+// vardır: parçalar `station` alanıyla ayrılır, devam notu istasyon başına
+// tutulur. Eski kayıtlarda `station` yoksa Elektro sayılır.
+
+import type { StationId } from "@/lib/stations";
 
 const DB_NAME = "acrob-driver-library";
 const TRACKS = "tracks";
 const STATE = "state";
-const STATE_KEY = "last";
-const VERSION = 1;
+const VERSION = 2;
 
 /** Kaldığı yerden devam ederken bu kadar geri sarılır. */
 export const LIBRARY_REWIND_SEC = 2;
+
+/** `station` alanı olmayan eski kayıtların ait olduğu istasyon. */
+const DEFAULT_STATION: StationId = "elektro";
 
 export interface StoredTrack {
   id: string;
@@ -21,6 +29,8 @@ export interface StoredTrack {
   mime: string;
   ts: number;
   blob: Blob;
+  /** Bu parçanın ait olduğu istasyon. */
+  station?: StationId;
 }
 
 export interface LibraryState {
@@ -31,6 +41,10 @@ export interface LibraryState {
   /** Saniye cinsinden son not edilen an */
   position: number;
   ts: number;
+}
+
+function stateKey(station: StationId): string {
+  return `last:${station}`;
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -57,7 +71,8 @@ export async function saveTracks(tracks: StoredTrack[]): Promise<void> {
   }
 }
 
-export async function listTracks(): Promise<StoredTrack[]> {
+/** Yalnızca verilen istasyonun parçaları, sırayla. */
+export async function listTracks(station: StationId): Promise<StoredTrack[]> {
   try {
     const db = await openDb();
     const all = await new Promise<StoredTrack[]>((resolve) => {
@@ -65,7 +80,9 @@ export async function listTracks(): Promise<StoredTrack[]> {
       req.onsuccess = () => resolve((req.result as StoredTrack[]) ?? []);
       req.onerror = () => resolve([]);
     });
-    return all.sort((a, b) => a.order - b.order || a.ts - b.ts);
+    return all
+      .filter((t) => (t.station ?? DEFAULT_STATION) === station)
+      .sort((a, b) => a.order - b.order || a.ts - b.ts);
   } catch {
     return [];
   }
@@ -80,11 +97,20 @@ export async function deleteTrack(id: string): Promise<void> {
   }
 }
 
-export async function clearTracks(): Promise<void> {
+/** Yalnızca verilen istasyonun listesini ve devam notunu siler. */
+export async function clearTracks(station: StationId): Promise<void> {
   try {
     const db = await openDb();
-    db.transaction(TRACKS, "readwrite").objectStore(TRACKS).clear();
-    db.transaction(STATE, "readwrite").objectStore(STATE).delete(STATE_KEY);
+    const store = db.transaction(TRACKS, "readwrite").objectStore(TRACKS);
+    const all = await new Promise<StoredTrack[]>((resolve) => {
+      const req = store.getAll();
+      req.onsuccess = () => resolve((req.result as StoredTrack[]) ?? []);
+      req.onerror = () => resolve([]);
+    });
+    all
+      .filter((t) => (t.station ?? DEFAULT_STATION) === station)
+      .forEach((t) => store.delete(t.id));
+    db.transaction(STATE, "readwrite").objectStore(STATE).delete(stateKey(station));
   } catch {
     /* ignore */
   }
@@ -107,20 +133,20 @@ export async function reorderTracks(ids: string[]): Promise<void> {
   }
 }
 
-export async function saveLibraryState(state: LibraryState): Promise<void> {
+export async function saveLibraryState(station: StationId, state: LibraryState): Promise<void> {
   try {
     const db = await openDb();
-    db.transaction(STATE, "readwrite").objectStore(STATE).put(state, STATE_KEY);
+    db.transaction(STATE, "readwrite").objectStore(STATE).put(state, stateKey(station));
   } catch {
     /* ignore */
   }
 }
 
-export async function loadLibraryState(): Promise<LibraryState | null> {
+export async function loadLibraryState(station: StationId): Promise<LibraryState | null> {
   try {
     const db = await openDb();
     return await new Promise<LibraryState | null>((resolve) => {
-      const req = db.transaction(STATE, "readonly").objectStore(STATE).get(STATE_KEY);
+      const req = db.transaction(STATE, "readonly").objectStore(STATE).get(stateKey(station));
       req.onsuccess = () => resolve((req.result as LibraryState) ?? null);
       req.onerror = () => resolve(null);
     });

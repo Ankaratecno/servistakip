@@ -1,5 +1,4 @@
 <!-- LOVABLE:BEGIN -->
-
 > [!IMPORTANT]
 > This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
 > published git history — force pushing, or rebasing/amending/squashing commits
@@ -9,4 +8,38 @@
 > Commits you push to the connected branch sync back to Lovable and show up in
 > the editor, so keep the branch in a working state.
 
+## What Lovable manages
+
+Rules outside this block are the project's own. Change the pieces below in
+Lovable, not by hand. With the [Lovable MCP](https://mcp.lovable.dev)
+connected, `send_message` asks Lovable to do it; otherwise ask the user to
+use the editor.
+
+- **Database.** Do not add or edit `supabase/migrations/` or `drizzle/`.
+  Ask Lovable to change the schema.
+- **Generated files.** Do not edit a file whose header says it is automatically
+  generated.
+- **AI gateway.** Keep model calls on Lovable's gateway, and keep
+  `LOVABLE_API_KEY` out of browser code.
+- **Connectors.** Lovable provides native connectors. `list_connectors` shows
+  which are enabled; `add_connector` only returns the dashboard link. When a
+  connector is enabled, calls go through the connector gateway and need
+  `LOVABLE_API_KEY`. When Lovable does not provide one, users can bring their
+  own key and store it in Secrets.
+- **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- The cockpit image is a real file in the repo (`src/assets/cockpit.webp`, bundled import in MapView), never a CDN `.asset.json` pointer; gauge/wheel CSS uses its 1008×1681 pixel coordinates. Why: the user moves the project by ZIP and CDN pointers break in other projects.
+
+- `pages/` and `vite.pages.config.ts` are the static GitHub Pages SPA build (`bun run build:pages`), not app routes; app pages stay in `src/routes/`. Why: the repo also deploys to GitHub Pages via `.github/workflows/ci.yml`.
+- Keep the template's strict tsconfig flags; imported code is fixed to satisfy them rather than relaxing the config. Why: the platform typecheck uses them.
+- The map (`src/components/MapView.tsx`) is MapLibre GL on an OpenFreeMap vector style, not Leaflet; it sets the worker with `setWorkerUrl` from `maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url`. Why: tilt, rotation and 3D buildings need WebGL, and Vite cannot find the worker on its own.
+- The MapLibre container gets its size from a wrapper element, never from `absolute`/`inset` classes on itself. Why: maplibre-gl.css forces `position: relative` on the container and it collapses to zero height.
+- The map style is edited in one pass before first render by `buildMapStyle` (`src/lib/map-style.ts`) through the `transformStyle` map option; no `setPaintProperty` or `addLayer` after load, except the one building-height swap when the cockpit toggles. Why: restyling after load made the map open late and stutter on phones.
+- The map vehicle is DOM slices stacked with `translateZ` inside a map-aligned marker (`busElement` in `MapView.tsx`, `.map-van-*` in `src/styles.css`); no `filter`, `opacity` or `overflow` on `.map-bus-root`/`.map-bus-badge`/`.map-van`. Why: those properties flatten `preserve-3d` and the van collapses to a flat sticker.
+- Waypoints that serve a stop carry `linkedTo` stop ids in `src/lib/stops.ts`; `resolveRoute` drops them when all linked stops are skipped. Why: skipping a stop must also drop its detour so ETA stays right.
+- Telsiz cues and microphone filtering live in `src/lib/telsiz.ts`; abort microphone requests on release, including pending permissions. Why: a late permission grant must not leave the microphone live.
+- Passenger telsiz uses a separate PeerJS media call marked `metadata.type = "telsiz"`, accepted only from an open passenger connection and heard only by the driver. Why: private passenger speech must not enter the public music broadcast.
+- Station jingle scheduling lives in `src/lib/station-jingle.ts`; MP3 URLs use the Vite base via `voice-assets.ts`, and Enteresan's MP3 is bundled in `public/audio`. Why: GitHub Pages subfolder hosting and ZIP transfers must not depend on Lovable-only asset paths.

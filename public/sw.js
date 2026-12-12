@@ -72,3 +72,57 @@ self.addEventListener("fetch", (event) => {
     }),
   );
 });
+
+// Web Push: mevcut çevrimdışı davranıştan bağımsız bildirim teslimatı.
+self.addEventListener("push", (event) => {
+  let data;
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = {};
+  }
+  const base = self.registration.scope;
+  let url = base;
+  try {
+    const candidate = new URL(typeof data.url === "string" ? data.url : base, base);
+    const scope = new URL(base);
+    if (candidate.origin === scope.origin && candidate.pathname.startsWith(scope.pathname))
+      url = candidate.href;
+  } catch {
+    /* Bildirim yalnızca bu uygulamayı açabilir. */
+  }
+  event.waitUntil(
+    self.registration.showNotification(
+      typeof data.title === "string" ? data.title.slice(0, 160) : "Servis Takip",
+      {
+        body: typeof data.body === "string" ? data.body.slice(0, 500) : "",
+        tag: typeof data.tag === "string" ? data.tag : "servistakip",
+        data: { url },
+      },
+    ),
+  );
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    (async () => {
+      const scope = new URL(self.registration.scope);
+      let target = scope.href;
+      try {
+        const candidate = new URL(event.notification.data?.url || target);
+        if (candidate.origin === scope.origin && candidate.pathname.startsWith(scope.pathname))
+          target = candidate.href;
+      } catch {
+        /* Güvenli uygulama adresini kullan. */
+      }
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const client of windows) {
+        if (client.url === target) {
+          await client.focus();
+          return;
+        }
+      }
+      await self.clients.openWindow(target);
+    })(),
+  );
+});

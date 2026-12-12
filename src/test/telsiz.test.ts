@@ -16,7 +16,12 @@ function audioGraph() {
       Q: { value: 0 },
       type: "",
       onended: null,
-      gain: { value: 0, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+      gain: {
+        value: 0,
+        setValueAtTime: vi.fn(),
+        linearRampToValueAtTime: vi.fn(),
+        exponentialRampToValueAtTime: vi.fn(),
+      },
     };
     n.connect.mockImplementation((other: unknown) => other);
     return n;
@@ -42,25 +47,34 @@ function audioGraph() {
       getChannelData: () => new Float32Array(frames),
     })),
     createBufferSource: vi.fn(() => noise),
+    createWaveShaper: vi.fn(node),
+    createDynamicsCompressor: vi.fn(() => ({
+      ...node(),
+      threshold: { value: 0 },
+      ratio: { value: 0 },
+    })),
   };
   return { ctx: ctx as unknown as AudioContext, source, noise, oscillators, filters };
 }
 
 describe("çift taraflı telsiz", () => {
-  it("kapanışta dı-lı-lı üç tonu ve ardından hışırtıyı çalar", () => {
+  it("kapanışta dı-lı-lı üç tonu, ardından hışırtı ve bırakma çıtlaması çalar", () => {
     const { ctx, oscillators, noise } = audioGraph();
     telsizCue(ctx, {} as AudioNode, true);
     expect(oscillators.map((o) => o.frequency.value)).toEqual([1000, 1200, 1000]);
-    expect(oscillators.map((o) => o.start.mock.calls[0]?.[0])).toEqual([10, 10.085, 10.17]);
-    expect(noise.start).toHaveBeenCalledWith(10.27);
+    const starts = oscillators.map((o) => o.start.mock.calls[0]?.[0] as number);
+    expect(starts.map((x) => +x.toFixed(3))).toEqual([10, 10.08, 10.16]);
+    const noiseStarts = noise.start.mock.calls.map((c) => +(c[0] as number).toFixed(3));
+    expect(noiseStarts).toEqual([10.26, 10.44]);
   });
 
-  it("açılışta hışırtı çalar, kapanış bipini çalmaz", () => {
+  it("açılışta mandal çıtlaması ve 80 ms hışırtı çalar, kapanış bipini çalmaz", () => {
     const { ctx, oscillators, noise } = audioGraph();
     telsizCue(ctx, {} as AudioNode);
     expect(oscillators).toHaveLength(0);
-    expect(noise.start).toHaveBeenCalledWith(10);
-    expect(noise.stop).toHaveBeenCalledWith(10.17);
+    const noiseStarts = noise.start.mock.calls.map((c) => +(c[0] as number).toFixed(3));
+    expect(noiseStarts).toEqual([10, 10.01]);
+    expect(+(noise.stop.mock.calls[1]?.[0] as number).toFixed(3)).toBe(10.09);
   });
 
   it("mikrofon izni beklerken bırakılırsa geç gelen mikrofonu kapatır", async () => {
@@ -89,16 +103,18 @@ describe("çift taraflı telsiz", () => {
     vi.stubGlobal("navigator", {
       mediaDevices: { getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop }] }) },
     });
-    const { ctx, source, filters } = audioGraph();
+    const { ctx, source, filters, noise } = audioGraph();
     const controller = new AbortController();
     await openTelsizMicrophone(ctx, {} as AudioNode, controller.signal);
     expect(filters.map((f) => [f.type, f.frequency.value])).toEqual([
-      ["highpass", 300],
-      ["lowpass", 3400],
+      ["highpass", 450],
+      ["lowpass", 2700],
+      ["bandpass", 2200],
     ]);
     controller.abort();
     expect(stop).toHaveBeenCalledTimes(1);
     expect(source.disconnect).toHaveBeenCalledTimes(1);
+    expect(noise.stop).toHaveBeenCalled();
   });
 
   it("bağlı yolcu boş hatta konuşur; bağlantısız ve meşgul çağrılar alınmaz", () => {

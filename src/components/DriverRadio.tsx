@@ -309,6 +309,9 @@ export default function DriverRadio({
   const duckTimerRef = useRef<number | null>(null);
   const incomingRef = useRef<MediaConnection | null>(null);
   const incomingStopRef = useRef<(() => void) | null>(null);
+  // Chrome/iOS give silence for a remote WebRTC stream played only through Web Audio,
+  // so passenger speech plays through a real audio element.
+  const incomingAudioRef = useRef<HTMLAudioElement | null>(null);
   const [talking, setTalking] = useState(false);
   const [openingTalk, setOpeningTalk] = useState(false);
   const [receiving, setReceiving] = useState<string | null>(null);
@@ -320,6 +323,8 @@ export default function DriverRadio({
     try {
       ensureGraph();
       await ctxRef.current!.resume();
+      const el = incomingAudioRef.current;
+      if (el?.srcObject) await el.play();
       const ready = ctxRef.current!.state === "running";
       setListenReady(ready);
       setReceiveBlocked(!ready);
@@ -389,7 +394,7 @@ export default function DriverRadio({
         return;
       }
       incomingRef.current = call;
-      let source: MediaStreamAudioSourceNode | null = null;
+      let player: HTMLAudioElement | null = null;
       let heard = false;
       let done = false;
       let audioContext: AudioContext | null = null;
@@ -405,7 +410,11 @@ export default function DriverRadio({
         clearTimeout(timeout);
         incomingRef.current = null;
         incomingStopRef.current = null;
-        source?.disconnect();
+        if (player) {
+          player.pause();
+          player.srcObject = null;
+          if (incomingAudioRef.current === player) incomingAudioRef.current = null;
+        }
         audioContext?.removeEventListener("statechange", audioStateChanged);
         call.close();
         setReceiving(null);
@@ -423,8 +432,15 @@ export default function DriverRadio({
           const ctx = ctxRef.current!;
           audioContext = ctx;
           ctx.addEventListener("statechange", audioStateChanged);
-          source = ctx.createMediaStreamSource(stream);
-          source.connect(ctx.destination);
+          player = new Audio();
+          player.autoplay = true;
+          player.setAttribute("playsinline", "");
+          player.srcObject = stream;
+          player.volume = 1;
+          incomingAudioRef.current = player;
+          void player.play().catch(() => {
+            if (!done) setReceiveBlocked(true);
+          });
           heard = true;
           telsizCue(ctx, ctx.destination);
           duck(true);

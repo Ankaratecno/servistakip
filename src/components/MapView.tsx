@@ -16,6 +16,7 @@ import {
   buildingHeight,
   ROUTE_ARROW_IMAGE,
   ROUTE_SOURCE,
+  routeGeoJSON,
 } from "@/lib/map-style";
 import { requestMotionPermission, wheelAngleFromYaw, yawRate } from "@/lib/steering-gyro";
 import {
@@ -237,23 +238,7 @@ export default function MapView({
   const applyRoute = () => {
     const source = mapRef.current?.getSource<GeoJSONSource>(ROUTE_SOURCE);
     if (!source) return;
-    const path = routePathRef.current;
-    source.setData({
-      type: "FeatureCollection",
-      features:
-        path && path.length >= 2
-          ? [
-              {
-                type: "Feature",
-                properties: {},
-                geometry: {
-                  type: "LineString",
-                  coordinates: path.map(([lat, lng]) => [lng, lat]),
-                },
-              },
-            ]
-          : [],
-    });
+    source.setData(routeGeoJSON(routePathRef.current, cockpitRef.current));
   };
 
   /** Boyut oturunca: aracı yeniden ortala ya da (araç yoksa) durakları çerçevele. */
@@ -621,6 +606,7 @@ export default function MapView({
     cockpitCbRef.current?.(next);
     cockpitRef.current = next;
     setCockpit(next);
+    applyRoute();
     if (map.getLayer(BUILDINGS_LAYER)) {
       map.setPaintProperty(BUILDINGS_LAYER, "fill-extrusion-height", buildingHeight(next));
     }

@@ -1,44 +1,56 @@
-/** Shared procedural radio cues; no recorded files or remote audio dependency. */
+/** Shared procedural Aselsan-style radio cues; no recorded files or remote audio dependency. */
 export const ROGER_TONES = [1000, 1200, 1000] as const;
 export const TELSIZ_MAX_MS = 30_000;
 export const TELSIZ_CLOSE_MS = 420;
 
-export function telsizCue(ctx: AudioContext, output: AudioNode, closing = false) {
-  const start = ctx.currentTime;
-  if (closing) {
-    ROGER_TONES.forEach((frequency, i) => {
-      const oscillator = ctx.createOscillator();
-      const gain = ctx.createGain();
-      const t = start + i * 0.085;
-      oscillator.type = "sine";
-      oscillator.frequency.value = frequency;
-      gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.exponentialRampToValueAtTime(0.13, t + 0.008);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.075);
-      oscillator.connect(gain).connect(output);
-      oscillator.onended = () => {
-        oscillator.disconnect();
-        gain.disconnect();
-      };
-      oscillator.start(t);
-      oscillator.stop(t + 0.08);
-    });
+export const ASELSAN_TONE_GAP = 0.08;
+export const ASELSAN_SQUELCH_OPEN = 0.08;
+export const ASELSAN_SQUELCH_TAIL = 0.18;
+
+/** Short decaying noise impulse: the tok mechanical PTT click. */
+function pttClick(ctx: AudioContext, output: AudioNode, t: number) {
+  const length = Math.ceil(ctx.sampleRate * 0.012);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) {
+    data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (length / 5));
   }
-  const duration = closing ? 0.12 : 0.17;
-  const t = start + (closing ? 0.27 : 0);
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  const low = ctx.createBiquadFilter();
+  low.type = "lowpass";
+  low.frequency.value = 1400;
+  const gain = ctx.createGain();
+  gain.gain.value = 0.9;
+  source.connect(low).connect(gain).connect(output);
+  source.onended = () => {
+    source.disconnect();
+    low.disconnect();
+    gain.disconnect();
+  };
+  source.start(t);
+  source.stop(t + 0.012);
+}
+
+/** Hard-edged analog squelch burst, cut sharply like a police handheld. */
+function squelch(ctx: AudioContext, output: AudioNode, t: number, duration: number, level: number) {
   const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * duration), ctx.sampleRate);
   const samples = buffer.getChannelData(0);
-  for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+  for (let i = 0; i < samples.length; i++) {
+    const crackle = Math.random() < 0.006 ? (Math.random() * 2 - 1) * 2.5 : 0;
+    samples[i] = Math.max(-1, Math.min(1, (Math.random() * 2 - 1) * 0.85 + crackle));
+  }
   const source = ctx.createBufferSource();
   source.buffer = buffer;
   const band = ctx.createBiquadFilter();
   band.type = "bandpass";
-  band.frequency.value = 1800;
-  band.Q.value = 0.9;
+  band.frequency.value = 2000;
+  band.Q.value = 0.6;
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(0.0001, t);
-  gain.gain.exponentialRampToValueAtTime(0.16, t + 0.025);
-  gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+  gain.gain.linearRampToValueAtTime(level, t + 0.004);
+  gain.gain.setValueAtTime(level, t + duration - 0.006);
+  gain.gain.linearRampToValueAtTime(0.0001, t + duration);
   source.connect(band).connect(gain).connect(output);
   source.onended = () => {
     source.disconnect();
@@ -47,6 +59,45 @@ export function telsizCue(ctx: AudioContext, output: AudioNode, closing = false)
   };
   source.start(t);
   source.stop(t + duration);
+}
+
+/**
+ * Aselsan / police style cues.
+ * Open: tok PTT click + 80 ms hard squelch burst.
+ * Close: crisp three-tone "dı-lı-lı" roger, short squelch tail cut hard, release click.
+ */
+export function telsizCue(ctx: AudioContext, output: AudioNode, closing = false) {
+  const start = ctx.currentTime;
+  if (!closing) {
+    pttClick(ctx, output, start);
+    squelch(ctx, output, start + 0.01, ASELSAN_SQUELCH_OPEN, 0.26);
+    return;
+  }
+  ROGER_TONES.forEach((frequency, i) => {
+    const oscillator = ctx.createOscillator();
+    const tone = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    const t = start + i * ASELSAN_TONE_GAP;
+    oscillator.type = "square";
+    oscillator.frequency.value = frequency;
+    tone.type = "lowpass";
+    tone.frequency.value = 2600;
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(0.09, t + 0.004);
+    gain.gain.setValueAtTime(0.09, t + 0.066);
+    gain.gain.linearRampToValueAtTime(0.0001, t + 0.072);
+    oscillator.connect(tone).connect(gain).connect(output);
+    oscillator.onended = () => {
+      oscillator.disconnect();
+      tone.disconnect();
+      gain.disconnect();
+    };
+    oscillator.start(t);
+    oscillator.stop(t + 0.075);
+  });
+  const tail = start + ROGER_TONES.length * ASELSAN_TONE_GAP + 0.02;
+  squelch(ctx, output, tail, ASELSAN_SQUELCH_TAIL, 0.3);
+  pttClick(ctx, output, tail + ASELSAN_SQUELCH_TAIL);
 }
 
 /** Release while the permission prompt is open must never leave a live microphone. */
@@ -74,15 +125,53 @@ export async function openTelsizMicrophone(
     const low = ctx.createBiquadFilter();
     nodes.push(low);
     low.type = "highpass";
-    low.frequency.value = 300;
+    low.frequency.value = 450;
     const high = ctx.createBiquadFilter();
     nodes.push(high);
     high.type = "lowpass";
-    high.frequency.value = 3400;
+    high.frequency.value = 2700;
+    // Overdriven narrow-band voice like a handheld speaker.
+    const drive = ctx.createWaveShaper();
+    nodes.push(drive);
+    const curve = new Float32Array(1024);
+    for (let i = 0; i < curve.length; i++) {
+      const x = (i / (curve.length - 1)) * 2 - 1;
+      curve[i] = Math.tanh(x * 3.5);
+    }
+    drive.curve = curve;
+    const comp = ctx.createDynamicsCompressor();
+    nodes.push(comp);
+    comp.threshold.value = -28;
+    comp.ratio.value = 8;
     const gain = ctx.createGain();
     nodes.push(gain);
-    gain.gain.value = 1.2;
-    source.connect(low).connect(high).connect(gain).connect(output);
+    gain.gain.value = 1.4;
+    source.connect(low).connect(high).connect(drive).connect(comp).connect(gain).connect(output);
+    // Constant low carrier hiss under the voice while the channel is open.
+    const bed = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const data = bed.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    const hiss = ctx.createBufferSource();
+    hiss.buffer = bed;
+    hiss.loop = true;
+    const hissBand = ctx.createBiquadFilter();
+    hissBand.type = "bandpass";
+    hissBand.frequency.value = 2200;
+    hissBand.Q.value = 0.7;
+    const hissGain = ctx.createGain();
+    hissGain.gain.value = 0.03;
+    hiss.connect(hissBand).connect(hissGain).connect(output);
+    hiss.start();
+    nodes.push(hissBand, hissGain);
+    const stopHiss = () => {
+      try {
+        hiss.stop();
+      } catch {
+        /* already stopped */
+      }
+      hiss.disconnect();
+    };
+    signal.addEventListener("abort", stopHiss, { once: true });
     signal.addEventListener("abort", stop, { once: true });
     return stop;
   } catch (error) {

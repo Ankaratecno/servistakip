@@ -148,16 +148,12 @@ export function useTrimmedRoutePath(
 ): [number, number][] | null {
   const idxRef = useRef(0);
   const lastRef = useRef(0);
-  const sigRef = useRef("");
   const [out, setOut] = useState<[number, number][] | null>(path ?? null);
 
-  const sig = path ? `${path.length}:${path[0]?.[0]},${path[0]?.[1]}` : "";
   useEffect(() => {
-    if (sigRef.current === sig) return;
-    sigRef.current = sig;
     idxRef.current = 0;
     lastRef.current = 0;
-  }, [sig]);
+  }, [path]);
 
   useEffect(() => {
     if (!path || path.length < 2) {
@@ -171,7 +167,7 @@ export function useTrimmedRoutePath(
     idxRef.current = res.idx;
     setOut(res.path);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sig, pos?.lat, pos?.lng, throttleMs]);
+  }, [path, pos?.lat, pos?.lng, throttleMs]);
 
   return out;
 }

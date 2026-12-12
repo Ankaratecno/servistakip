@@ -1,3 +1,4 @@
+import DriverPush from "@/components/DriverPush";
 import { loadResume, saveResume, clearResume, type ResumePoint } from "@/lib/resume";
 import Garage from "@/components/Garage";
 import { readVehicle, saveVehicle, type VehicleId } from "@/lib/vehicles";
@@ -23,7 +24,12 @@ import { keepScreenAwake, releaseScreenAwake } from "@/lib/wake-lock";
 import { ClientOnly } from "@/components/ClientOnly";
 import { Button } from "@/components/ui/button";
 import { DRIVER_PEER_ID, SERVICE_INFO } from "@/lib/service-config";
-import { DRIVER_SESSION_KEY, checkDriverPassword } from "@/lib/driver-auth";
+import {
+  driverAccessToken,
+  driverSignIn,
+  driverSignOut,
+  hasDriverSession,
+} from "@/lib/driver-auth";
 import { getStops, resolveRoute, type Stop } from "@/lib/stops";
 import { formatEta, getRoute, getRouteEta, type RouteEtaResult } from "@/lib/routing";
 import {
@@ -158,32 +164,61 @@ function DriverGate() {
   useEffect(() => {
     void import("@/components/MapView");
   }, []);
-  const [unlocked, setUnlocked] = useState(
-    () => sessionStorage.getItem(DRIVER_SESSION_KEY) === "1",
-  );
+  const [unlocked, setUnlocked] = useState(() => hasDriverSession());
   const [justUnlocked, setJustUnlocked] = useState(false);
+  const [email, setEmail] = useState("");
   const [pw, setPw] = useState("");
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  if (unlocked) return <DriverApp openGarageOnStart={justUnlocked} />;
+  if (unlocked)
+    return (
+      <DriverApp
+        openGarageOnStart={justUnlocked}
+        onSignOut={() => {
+          driverSignOut();
+          setUnlocked(false);
+        }}
+      />
+    );
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4">
       <form
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
-          if (checkDriverPassword(pw)) {
-            sessionStorage.setItem(DRIVER_SESSION_KEY, "1");
+          setBusy(true);
+          try {
+            await driverSignIn(email, pw);
+            setPw("");
             setJustUnlocked(true);
             setUnlocked(true);
-          } else {
-            setErr("Şifre hatalı.");
+          } catch (error) {
+            setErr(error instanceof Error ? error.message : "Giriş yapılamadı.");
+          } finally {
+            setBusy(false);
           }
         }}
         className="panel p-8 w-full max-w-sm"
       >
         <div className="hud-label mb-2">Şoför Girişi</div>
         <h1 className="text-lg font-bold mb-6">{SERVICE_INFO.driverName}</h1>
+        <label className="hud-label block mb-2" htmlFor="driver-email">
+          E-posta
+        </label>
+        <input
+          id="driver-email"
+          name="email"
+          type="email"
+          autoComplete="username"
+          required
+          value={email}
+          onChange={(e) => {
+            setEmail(e.target.value);
+            setErr(null);
+          }}
+          className="w-full bg-input border border-border rounded-md px-4 py-3 mb-4 focus:outline-none focus:ring-2 focus:ring-primary"
+        />
         <label className="hud-label block mb-2" htmlFor="driver-pw">
           Şifre
         </label>
@@ -191,6 +226,7 @@ function DriverGate() {
           id="driver-pw"
           name="password"
           type="password"
+          required
           autoComplete="current-password"
           value={pw}
           onChange={(e) => {
@@ -202,9 +238,10 @@ function DriverGate() {
         {err && <div className="mt-3 text-sm text-red-400">{err}</div>}
         <button
           type="submit"
-          className="mt-6 w-full bg-primary text-primary-foreground font-bold py-3 rounded-md hover:bg-primary/90 transition"
+          disabled={busy}
+          className="mt-6 w-full bg-primary text-primary-foreground font-bold py-3 rounded-md hover:bg-primary/90 transition disabled:opacity-60"
         >
-          GİRİŞ
+          {busy ? "KONTROL EDİLİYOR…" : "GİRİŞ"}
         </button>
         <Link to="/" className="hud-label block mt-4 text-center hover:text-primary">
           ← Ana Sayfa
@@ -244,7 +281,13 @@ function countLivePeers(conns: Iterable<{ peer: string; open?: boolean }>): numb
   return ids.size;
 }
 
-function DriverApp({ openGarageOnStart }: { openGarageOnStart: boolean }) {
+function DriverApp({
+  openGarageOnStart,
+  onSignOut,
+}: {
+  openGarageOnStart: boolean;
+  onSignOut: () => void;
+}) {
   const [vehicle, setVehicle] = useState<VehicleId>(() => readVehicle());
   const vehicleRef = useRef(vehicle);
   vehicleRef.current = vehicle;
@@ -598,8 +641,17 @@ function DriverApp({ openGarageOnStart }: { openGarageOnStart: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (stops.length >= 2) getRoute(stops).then((r) => r && setRoutePath(r.path));
+    let cancelled = false;
+    setRoutePath(null);
+    if (stops.length >= 2) {
+      getRoute(stops).then((r) => {
+        if (!cancelled) setRoutePath(r?.path ?? null);
+      });
+    }
     if (running) broadcastRoute();
+    return () => {
+      cancelled = true;
+    };
   }, [stops]);
 
   // Kalıcı istatistikleri IndexedDB'den yükle
@@ -1400,6 +1452,13 @@ function DriverApp({ openGarageOnStart }: { openGarageOnStart: boolean }) {
     };
   }, []);
 
+  const pushEtas = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(mapStopEtas).filter(([id]) => activeStops.some((stop) => stop.id === id)),
+      ),
+    [mapStopEtas, activeStops],
+  );
   const speedKmh = liveSpeed;
   const selectedMapStopEta = useMemo(() => {
     if (!selectedMapStopId) return {};
@@ -1486,6 +1545,14 @@ function DriverApp({ openGarageOnStart }: { openGarageOnStart: boolean }) {
         onTouchStart={running ? onTouchStart : undefined}
         onTouchEnd={running ? onTouchEnd : undefined}
       >
+        <div className={running && tab !== 1 ? "hidden" : "w-full max-w-xl mx-auto"}>
+          <DriverPush
+            running={running}
+            etas={pushEtas}
+            getToken={driverAccessToken}
+            onSignOut={onSignOut}
+          />
+        </div>
         {!running ? (
           <div className="panel p-8 max-w-xl mx-auto w-full">
             <div className="hud-label mb-2">Servis Bilgisi</div>

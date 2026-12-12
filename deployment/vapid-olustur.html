@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="tr">
+  <meta charset="utf-8" /><title>Yerel VAPID Anahtar Oluşturma</title>
+  <h1>VAPID anahtarları</h1>
+  <p>
+    Bu dosya anahtarları yalnızca tarayıcınızda oluşturur. Hiçbir sunucuya göndermez. Gizli anahtarı
+    sohbete, GitHub’a veya ekran görüntüsüne koymayın. Supabase Edge Functions → Secrets alanına
+    kaydedin.
+  </p>
+  <button id="generate">Yeni anahtar çifti oluştur</button>
+  <p>VAPID_PUBLIC_KEY</p>
+  <textarea id="public" rows="3" cols="100" readonly></textarea>
+  <p>VAPID_PRIVATE_KEY (gizli)</p>
+  <textarea id="private" rows="3" cols="100" readonly></textarea>
+  <script>
+    const encode = (bytes) =>
+      btoa(String.fromCharCode(...bytes))
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/, "");
+    const decode = (value) =>
+      Uint8Array.from(
+        atob(
+          value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4),
+        ),
+        (c) => c.charCodeAt(0),
+      );
+    document.getElementById("generate").onclick = async () => {
+      const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
+        "deriveBits",
+      ]);
+      const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+      document.getElementById("public").value = encode(
+        new Uint8Array([4, ...decode(jwk.x), ...decode(jwk.y)]),
+      );
+      document.getElementById("private").value = jwk.d;
+    };
+  </script>
+</html>

@@ -1,3 +1,4 @@
+import PassengerPush from "@/components/PassengerPush";
 import { DEFAULT_VEHICLE, isVehicleId } from "@/lib/vehicles";
 import { usePassedStops, useTrimmedRoutePath } from "@/lib/passed-stops";
 import { readLastKnown, saveLastKnown, type LastKnownState } from "@/lib/pwa";
@@ -401,10 +402,11 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
 
   // Güzergâh çizgisini çek (şoför güzergâhı değişince yeniden çizilir)
   useEffect(() => {
+    setRoutePath(null);
     if (stops.length < 2) return;
     let cancelled = false;
     getRoute(stops).then((r) => {
-      if (!cancelled && r) setRoutePath(r.path);
+      if (!cancelled) setRoutePath(r?.path ?? null);
     });
     return () => {
       cancelled = true;
@@ -1086,6 +1088,8 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
             ))}
         </select>
       </div>
+
+      <PassengerPush stop={selectedStop} riderName={riderName} />
 
       <div className="panel p-6 relative overflow-hidden">
         <div className="hud-label mb-2">Tahmini Varış</div>

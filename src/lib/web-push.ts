@@ -1,0 +1,94 @@
+export { approachEligible } from "../../deployment/servistakip-push/rules";
+export const PROJECT_URL = "https://ubhmmzonjbwvgwgojldj.supabase.co";
+export const PUBLIC_KEY = "sb_publishable_kDFs8jcv2q_Fx8RYzPoQaw_PFszCuVn";
+const API = `${PROJECT_URL}/functions/v1/servistakip-push`;
+const TOKEN_KEY = "servistakip-push-owner";
+export async function pushRequest(
+  action: string,
+  data: Record<string, unknown> = {},
+  accessToken?: string,
+) {
+  const response = await fetch(API, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: PUBLIC_KEY,
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    },
+    body: JSON.stringify({ action, ...data }),
+  });
+  const result = (await response.json()) as {
+    error?: string;
+    publicKey?: string;
+    sent?: number;
+    attendance?: { stop_name: string; status: string }[];
+  };
+  if (!response.ok) throw new Error(result.error ?? "Bildirim hizmeti henüz hazır değil.");
+  return result;
+}
+export function ownerToken(): string {
+  let token = localStorage.getItem(TOKEN_KEY);
+  if (!token) {
+    token = crypto.randomUUID() + crypto.randomUUID();
+    localStorage.setItem(TOKEN_KEY, token);
+  }
+  return token;
+}
+export async function enableWebPush(stop: { id: string; name: string }, riderName: string) {
+  if (
+    !window.isSecureContext ||
+    !("serviceWorker" in navigator) ||
+    !("PushManager" in window) ||
+    !("Notification" in window)
+  )
+    throw new Error(
+      "Bu tarayıcı Web Push desteklemiyor. iPhone’da siteyi ana ekrana ekleyip oradan açın.",
+    );
+  const permittedHost = ["ankaratecno.github.io", "servistakip.liveblog365.com"].includes(
+    location.hostname,
+  );
+  if (!permittedHost)
+    throw new Error(
+      "Web Push iki yayın adresinizde açılır; Lovable önizlemesinde bildirim kaydı yapılmaz.",
+    );
+  const permission = await Notification.requestPermission();
+  if (permission !== "granted")
+    throw new Error("Bildirim izni verilmedi. Tarayıcının site izinlerini kontrol edin.");
+  const config = await pushRequest("config");
+  if (!config.publicKey) throw new Error("Supabase’de VAPID anahtar kurulumu gerekiyor.");
+  const bytes = Uint8Array.from(
+    atob(
+      config.publicKey.replace(/-/g, "+").replace(/_/g, "/") +
+        "=".repeat((4 - (config.publicKey.length % 4)) % 4),
+    ),
+    (c) => c.charCodeAt(0),
+  );
+  const registration = await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`);
+  await navigator.serviceWorker.ready;
+  const subscription =
+    (await registration.pushManager.getSubscription()) ??
+    (await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: bytes,
+    }));
+  await pushRequest("subscribe", {
+    token: ownerToken(),
+    subscription: subscription.toJSON(),
+    stopId: stop.id,
+    stopName: stop.name,
+    riderName,
+    siteUrl: new URL(import.meta.env.BASE_URL, location.origin).href,
+  });
+}
+export async function driverPushLogin(email: string, password: string): Promise<string> {
+  const response = await fetch(`${PROJECT_URL}/auth/v1/token?grant_type=password`, {
+    method: "POST",
+    headers: { apikey: PUBLIC_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+  const result = (await response.json()) as { access_token?: string };
+  if (!response.ok || !result.access_token)
+    throw new Error("Supabase bildirim hesabına giriş yapılamadı.");
+  await pushRequest("authorize", {}, result.access_token);
+  return result.access_token;
+}

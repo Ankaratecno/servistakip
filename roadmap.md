@@ -1,5 +1,8 @@
 # Roadmap
 
+- [x] Sürücü gözünde aynı aktif güzergâhı şeritli asfalt yol olarak göster
+- [x] Başlangıç değişimi, durak atlama ve haritaya dönüşü test et
+
 - [ ] GitHub Pages statik sürümünü alt klasörde tarayıcıyla test et
 - [ ] Enteresan Radyo jingle MP3'ünü üret ve istasyon seçimi/her parça sonuna bağla
 - [ ] Yolcu telsizinin şoförde sessiz kalmasını incele ve tarayıcıda doğrula
@@ -25,3 +28,9 @@
 - [ ] Araç tasarımının kullanıcı onayı (garajda bakılacak)
 - [ ] Geçilen durakların 4 saat sonra sıfırlanması onayı
 - [x] Yeni durak listesi ve adları, otomatik rota atlama, sade 2 sütunlu şoför rota sekmesi
+
+## Web Push (harici Supabase)
+- [x] İki site için yolcu aboneliği ve yoklama ekranı
+- [x] Güvenli gönderim, durak ETA ve gece zamanlama kodları/testleri
+- [x] İlk hareket bildiriminde durak bazlı süre ve ayrıca 5 dakika bildirimi
+- [ ] Harici Supabase SQL, işlev ve gizli anahtar kurulumu — kullanıcı panelinde uygulanması gerekiyor

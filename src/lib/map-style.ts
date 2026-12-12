@@ -8,7 +8,27 @@ export const ROUTE_SOURCE = "service-route";
 export const ROUTE_ARROW_IMAGE = "service-route-arrow";
 
 type Paint = Record<string, unknown>;
-type LooseLayer = { id: string; type: string; paint?: Paint; layout?: Paint };
+type LooseLayer = { id: string; type: string; paint?: Paint; layout?: Paint; filter?: unknown[] };
+
+/** Both road appearances use the exact same active route, including its trimmed start. */
+export function routeGeoJSON(path: [number, number][] | null | undefined, cockpit: boolean) {
+  return {
+    type: "FeatureCollection" as const,
+    features:
+      path && path.length >= 2
+        ? [
+            {
+              type: "Feature" as const,
+              properties: { cockpit },
+              geometry: {
+                type: "LineString" as const,
+                coordinates: path.map(([lat, lng]) => [lng, lat]),
+              },
+            },
+          ]
+        : [],
+  };
+}
 
 /** Servis haritasında işe yaramayan katmanlar: çizilmezler, telefonu yormazlar. */
 const DROPPED = new Set([
@@ -115,8 +135,49 @@ function routeLayers(): LooseLayer[] {
   ].map((layer) => ({
     ...layer,
     source: ROUTE_SOURCE,
+    filter: ["!=", ["get", "cockpit"], true],
     ...(layer.type === "symbol" ? { minzoom: 12 } : {}),
   }));
+}
+
+/** Road edges and the dashed divider are drawn on the route, never on a second path. */
+function cockpitRoadLayers(): LooseLayer[] {
+  const width = zoomRamp(9, 9, 13, 15, 16, 30, 19, 70, 22, 180);
+  const asphaltWidth = zoomRamp(9, 7, 13, 12, 16, 26, 19, 64, 22, 168);
+  const layout = { "line-cap": "round", "line-join": "round" };
+  return [
+    {
+      id: "cockpit-road-shoulder",
+      type: "line",
+      layout,
+      paint: {
+        "line-color": "#151a20",
+        "line-width": zoomRamp(9, 12, 13, 20, 16, 38, 19, 82, 22, 198),
+      },
+    },
+    {
+      id: "cockpit-road-edges",
+      type: "line",
+      layout,
+      paint: { "line-color": "#f2f0dd", "line-width": width },
+    },
+    {
+      id: "cockpit-road-asphalt",
+      type: "line",
+      layout,
+      paint: { "line-color": "#41464c", "line-width": asphaltWidth },
+    },
+    {
+      id: "cockpit-road-divider",
+      type: "line",
+      layout: { "line-cap": "butt", "line-join": "round" },
+      paint: {
+        "line-color": "#fff8e1",
+        "line-width": zoomRamp(9, 1, 13, 1.2, 16, 2, 19, 3, 22, 6),
+        "line-dasharray": [3, 5],
+      },
+    },
+  ].map((layer) => ({ ...layer, source: ROUTE_SOURCE, filter: ["==", ["get", "cockpit"], true] }));
 }
 
 const BUILDING_HEIGHT = ["coalesce", ["get", "render_height"], 9];
@@ -190,7 +251,13 @@ export function buildMapStyle(base: StyleSpecification): StyleSpecification {
   const firstLabel = layers.findIndex((layer) => layer.type === "symbol");
   const at = firstLabel === -1 ? layers.length : firstLabel;
   const hasTiles = "openmaptiles" in base.sources;
-  layers.splice(at, 0, ...(hasTiles ? [buildingsLayer()] : []), ...routeLayers());
+  layers.splice(
+    at,
+    0,
+    ...(hasTiles ? [buildingsLayer()] : []),
+    ...routeLayers(),
+    ...cockpitRoadLayers(),
+  );
 
   const { ne2_shaded: _unusedRaster, ...sources } = base.sources as Record<
     string,

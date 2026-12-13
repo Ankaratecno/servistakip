@@ -183,3 +183,23 @@ export async function openTelsizMicrophone(
 export function canReceiveTelsiz(connected: boolean, transmitting: boolean, receiving: boolean) {
   return connected && !transmitting && !receiving;
 }
+
+/** Şoförün herkese duyurduğu "şu an telsizde kim konuşuyor" bilgisi; who null ise hat boş. */
+export interface TelsizSpeakerPayload {
+  type: "telsiz-speaker";
+  who: "driver" | "rider" | null;
+  name?: string;
+  stop?: string;
+  ts: number;
+}
+
+/** Haritadaki plaka rozetinin konuşma sırasında göstereceği iki satır. */
+export function speakerBadge(
+  speaker: Pick<TelsizSpeakerPayload, "who" | "name" | "stop"> | null,
+): { title: string; detail: string | null } | null {
+  if (!speaker?.who) return null;
+  if (speaker.who === "driver") return { title: "Şoför konuşuyor", detail: null };
+  const name = speaker.name?.trim() || "Yolcu";
+  const stop = speaker.stop?.trim();
+  return { title: `${name} konuşuyor`, detail: stop ? `${stop} durağı` : null };
+}

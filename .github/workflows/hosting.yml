@@ -1,0 +1,89 @@
+name: Build for ProFreeHost (liveblog365)
+
+# GitHub Pages yayınından (ci.yml) bağımsızdır. İki iş yapar:
+# 1) Site kök adresine (https://tanerbaysal.liveblog365.com/) göre derlenir ve
+#    "servistakip-hosting" adıyla indirilebilir bir dosya olarak saklanır
+#    (Actions > bu çalışma > sayfanın altındaki Artifacts).
+# 2) FTP bilgileri Settings > Secrets and variables > Actions altına eklendiyse
+#    dosyalar hosting'e kendiliğinden yüklenir:
+#      FTP_SERVER   (ör. ftpupload.net)
+#      FTP_USERNAME (ör. epiz_12345678)
+#      FTP_PASSWORD
+#    İsteğe bağlı değişken (Variables): FTP_DIR (varsayılan: htdocs/)
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hosting
+  cancel-in-progress: true
+
+jobs:
+  hosting:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FTP_SERVER: ${{ secrets.FTP_SERVER }}
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Build static site for the domain root
+        env:
+          PAGES_BASE: /
+        run: bun run build:pages
+
+      - name: Collect output for Apache hosting
+        run: |
+          set -e
+          test -f dist-pages/index.html || { echo "index.html bulunamadi"; exit 1; }
+          rm -rf ./_hosting && mkdir -p ./_hosting
+          cp -r dist-pages/. ./_hosting/
+          # Alt sayfalar (/driver gibi) yenilenince 404 olmasin; uygulama dosyalari dogru turle gitsin.
+          cat > ./_hosting/.htaccess <<'HT'
+          AddType application/manifest+json .webmanifest
+          AddType text/javascript .js .mjs
+          <IfModule mod_rewrite.c>
+          RewriteEngine On
+          RewriteBase /
+          RewriteCond %{REQUEST_FILENAME} !-f
+          RewriteCond %{REQUEST_FILENAME} !-d
+          RewriteRule . /index.html [L]
+          </IfModule>
+          <IfModule mod_headers.c>
+          <FilesMatch "^(sw\.js|index\.html|manifest\.webmanifest)$">
+          Header set Cache-Control "no-cache"
+          </FilesMatch>
+          </IfModule>
+          HT
+
+      - name: Upload downloadable site files
+        uses: actions/upload-artifact@v4
+        with:
+          name: servistakip-hosting
+          path: ./_hosting
+          include-hidden-files: true
+          retention-days: 30
+
+      - name: Upload to hosting over FTP
+        if: ${{ env.FTP_SERVER != '' }}
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          local-dir: ./_hosting/
+          server-dir: ${{ vars.FTP_DIR || 'htdocs/' }}

@@ -1,8 +1,10 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Music, Pause, Play, Volume2 } from "lucide-react";
+import LiveBars from "@/components/LiveBars";
 import { RequestDisplay } from "@/components/RequestDisplay";
 import { MUSIC_STATIONS, stationOf } from "@/lib/stations";
 import type { RadioStatePayload } from "@/lib/radio";
+import { DRIVER_CODE } from "@/lib/telsiz-codes";
 
 interface PassengerRadioProps {
   radio: RadioStatePayload | null;
@@ -26,11 +28,18 @@ interface PassengerRadioProps {
   sideControl?: ReactNode;
   headerControls?: ReactNode;
   playbackControls?: ReactNode;
+  /** Telsiz kanalındayken müzik düğmelerinin yerine gelen bölüm. */
+  talkControls?: ReactNode;
+  /** Telsiz kanalındayken görünen kanal satırı; verilmezse genel kanal yazar. */
+  channelLabel?: string;
+  /** Yayındaki sesi ölçen düğüm; varsa çubuklar gerçek sesi çizer. */
+  analyser?: AnalyserNode | null;
+  /** Çubuklar oynasın mı; verilmezse müzik çalarken oynar. */
+  barsOn?: boolean;
 }
 
 const BAND_MIN = 88;
 const BAND_MAX = 108;
-const BARS = [0.5, 0.9, 0.35, 0.75, 1, 0.45, 0.8, 0.3, 0.95, 0.6, 0.4, 0.85, 0.55, 1, 0.35, 0.7];
 
 function bandPosition(callSign: string): number {
   const frequency = Number.parseFloat(callSign);
@@ -56,8 +65,14 @@ export default function PassengerRadio({
   sideControl,
   headerControls,
   playbackControls,
+  talkControls,
+  channelLabel,
+  analyser = null,
+  barsOn,
 }: PassengerRadioProps) {
   const station = stationOf(radio?.station);
+  // Telsiz kanalı canlı konuşmadır: şarkı isteği, oynat/duraklat, ses ve parça düğmeleri yoktur.
+  const talk = station.talkOnly;
   const playing = live && on;
   const invite = live && !touched;
   const statusText = !live
@@ -149,29 +164,13 @@ export default function PassengerRadio({
             {station.name}
           </div>
           <div className="mt-1.5 text-sm font-semibold tabular-nums text-muted-foreground">
-            {station.callSign} FM
+            {talk ? (channelLabel ?? `CH ${DRIVER_CODE} · GENEL SERVİS`) : `${station.callSign} FM`}
           </div>
 
-          <div
-            className="radio-eq mx-auto mt-4 flex h-10 w-48 items-end justify-center gap-1"
-            aria-hidden="true"
-          >
-            {BARS.map((height, index) => (
-              <span
-                key={index}
-                className={`w-1.5 rounded-full ${playing ? "eq-bar" : ""}`}
-                style={{
-                  height: `${playing ? height * 100 : 12}%`,
-                  background: playing ? "var(--station)" : "var(--border)",
-                  animationDelay: `${(index % 5) * -0.17}s`,
-                  animationDuration: `${0.7 + (index % 4) * 0.12}s`,
-                }}
-              />
-            ))}
-          </div>
+          <LiveBars playing={barsOn ?? playing} analyser={analyser} />
 
           <div className="mt-3 min-w-0">
-            {live ? (
+            {talk ? null : live ? (
               <>
                 <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
                   Şimdi çalıyor
@@ -189,67 +188,82 @@ export default function PassengerRadio({
         </div>
 
         <div>
-          <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
-            {sideControl ?? (
-              <label className="flex cursor-pointer flex-col items-center gap-1 justify-self-start text-[11px] font-semibold text-muted-foreground">
-                <span className="flex h-12 w-12 items-center justify-center rounded-full border border-border bg-secondary/70 text-foreground">
-                  <Music className="h-5 w-5" aria-hidden="true" />
+          {talk ? (
+            (talkControls ??
+            (!on && (
+              <button
+                type="button"
+                onClick={onToggle}
+                className="mx-auto block min-h-10 rounded-full border border-border px-4 text-xs font-bold text-foreground"
+              >
+                Telsiz sesini aç
+              </button>
+            )))
+          ) : (
+            <>
+              <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
+                {sideControl ?? (
+                  <label className="flex cursor-pointer flex-col items-center gap-1 justify-self-start text-[11px] font-semibold text-muted-foreground">
+                    <span className="flex h-12 w-12 items-center justify-center rounded-full border border-border bg-secondary/70 text-foreground">
+                      <Music className="h-5 w-5" aria-hidden="true" />
+                    </span>
+                    Şarkı iste
+                    <input
+                      type="file"
+                      accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus"
+                      className="sr-only"
+                      onChange={(event) => {
+                        onSong(event.target.files?.[0] ?? null);
+                        event.target.value = "";
+                      }}
+                    />
+                  </label>
+                )}
+
+                <button
+                  type="button"
+                  onClick={onToggle}
+                  aria-pressed={on}
+                  aria-label={on ? "Sesi kapat" : "Sesi aç"}
+                  className={`radio-play flex h-[4.5rem] w-[4.5rem] items-center justify-center rounded-full bg-primary text-primary-foreground shadow-[0_10px_30px_oklch(0_0_0/0.5)] transition active:scale-95 ${
+                    invite ? "animate-pulse ring-4 ring-primary/40" : ""
+                  }`}
+                >
+                  {on ? (
+                    <Pause className="h-8 w-8" fill="currentColor" aria-hidden="true" />
+                  ) : (
+                    <Play className="ml-1 h-8 w-8" fill="currentColor" aria-hidden="true" />
+                  )}
+                </button>
+
+                <span className="justify-self-end text-right text-[11px] font-semibold leading-tight text-muted-foreground">
+                  {invite ? "Dokun, dinle" : on ? "Ses açık" : "Ses kapalı"}
                 </span>
-                Şarkı iste
+              </div>
+
+              <div
+                className="mt-3 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3"
+                onTouchStart={(event) => event.stopPropagation()}
+              >
+                <Volume2 className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
                 <input
-                  type="file"
-                  accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus"
-                  className="sr-only"
-                  onChange={(event) => {
-                    onSong(event.target.files?.[0] ?? null);
-                    event.target.value = "";
-                  }}
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={volume}
+                  onChange={(event) => onVolume(Number(event.target.value))}
+                  className="h-6 w-full accent-primary"
+                  aria-label="Radyo ses seviyesi"
                 />
-              </label>
-            )}
+                <span className="w-9 text-right text-xs font-semibold tabular-nums text-muted-foreground">
+                  %{Math.round(volume * 100)}
+                </span>
+              </div>
 
-            <button
-              type="button"
-              onClick={onToggle}
-              aria-pressed={on}
-              aria-label={on ? "Sesi kapat" : "Sesi aç"}
-              className={`radio-play flex h-[4.5rem] w-[4.5rem] items-center justify-center rounded-full bg-primary text-primary-foreground shadow-[0_10px_30px_oklch(0_0_0/0.5)] transition active:scale-95 ${
-                invite ? "animate-pulse ring-4 ring-primary/40" : ""
-              }`}
-            >
-              {on ? (
-                <Pause className="h-8 w-8" fill="currentColor" aria-hidden="true" />
-              ) : (
-                <Play className="ml-1 h-8 w-8" fill="currentColor" aria-hidden="true" />
-              )}
-            </button>
-
-            <span className="justify-self-end text-right text-[11px] font-semibold leading-tight text-muted-foreground">
-              {invite ? "Dokun, dinle" : on ? "Ses açık" : "Ses kapalı"}
-            </span>
-          </div>
-
-          <div
-            className="mt-3 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3"
-            onTouchStart={(event) => event.stopPropagation()}
-          >
-            <Volume2 className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.01}
-              value={volume}
-              onChange={(event) => onVolume(Number(event.target.value))}
-              className="h-6 w-full accent-primary"
-              aria-label="Radyo ses seviyesi"
-            />
-            <span className="w-9 text-right text-xs font-semibold tabular-nums text-muted-foreground">
-              %{Math.round(volume * 100)}
-            </span>
-          </div>
-
-          {playbackControls}
+              {playbackControls}
+            </>
+          )}
           {songPct !== null ? (
             <div className="mt-2" role="status">
               <div className="h-1 overflow-hidden rounded-full bg-muted">

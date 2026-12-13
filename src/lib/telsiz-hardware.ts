@@ -2,8 +2,8 @@
 export function bindTelsizHardware(options: {
   toggle: () => void;
   stop: () => void;
+  /** İleri ok: müzik değiştirir. Geri ok telsiz mandalıdır, müziğe gitmez. */
   next: () => void;
-  prev: () => void;
   onSignal: (name: string) => void;
 }): () => void {
   let lastToggle = -Infinity;
@@ -28,7 +28,8 @@ export function bindTelsizHardware(options: {
       },
     ],
     ["nexttrack", options.next],
-    ["previoustrack", options.prev],
+    // Ahize ve mute tuşlarını araç teybi kendine ayırıyor; geri ok telsiz mandalıdır.
+    ["previoustrack", () => toggle("Geri ok")],
   ];
   const media = navigator.mediaSession as unknown as
     { setActionHandler: (action: string, handler: (() => void) | null) => void } | undefined;
@@ -49,7 +50,16 @@ export function bindTelsizHardware(options: {
         target.closest("input,textarea,select,[contenteditable=true]"))
     )
       return;
-    if (!["MediaPlayPause", "MediaPlay", "MediaPause", "HeadsetHook", "Call"].includes(event.key))
+    if (
+      ![
+        "MediaTrackPrevious",
+        "MediaPlayPause",
+        "MediaPlay",
+        "MediaPause",
+        "HeadsetHook",
+        "Call",
+      ].includes(event.key)
+    )
       return;
     event.preventDefault();
     toggle(event.key);

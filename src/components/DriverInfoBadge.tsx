@@ -1,10 +1,39 @@
-import { BusFront, ChevronRight } from "lucide-react";
+import { BusFront, ChevronRight, Mic } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { SERVICE_INFO } from "@/lib/service-config";
+import { speakerBadge, type TelsizSpeakerPayload } from "@/lib/telsiz";
 
-export default function DriverInfoBadge() {
+export default function DriverInfoBadge({
+  speaker = null,
+}: {
+  /** Telsizde konuşan kişi; varken plaka yerine adı ve durağı görünür. */
+  speaker?: Pick<TelsizSpeakerPayload, "who" | "name" | "stop"> | null;
+}) {
   const [open, setOpen] = useState(false);
+  const talk = speakerBadge(speaker);
+
+  if (talk) {
+    return (
+      <div
+        role="status"
+        className="absolute left-1/2 top-5 z-[520] flex h-12 max-w-[calc(100vw_-_8.5rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-live/60 bg-live px-3 text-live-foreground shadow-lg"
+      >
+        <span className="relative flex h-7 w-7 shrink-0 items-center justify-center">
+          <span className="ptt-ring absolute inset-0 rounded-full border-2 border-live-foreground/70" />
+          <Mic className="h-4 w-4" aria-hidden="true" />
+        </span>
+        <span className="min-w-0 pr-1 leading-tight">
+          <span className="block truncate text-sm font-black">{talk.title}</span>
+          {talk.detail && (
+            <span className="block truncate text-[11px] font-semibold opacity-90">
+              {talk.detail}
+            </span>
+          )}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div className="absolute left-1/2 top-5 z-[520] -translate-x-1/2">

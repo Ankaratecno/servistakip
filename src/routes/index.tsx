@@ -29,7 +29,7 @@ import { DRIVER_PEER_ID, SERVICE_INFO } from "@/lib/service-config";
 import { getActiveStops, type Stop } from "@/lib/stops";
 import { getRoute, getRouteEta, formatEta, type RouteEtaResult } from "@/lib/routing";
 import { onSpeaking, speak } from "@/lib/voice-alert";
-import { resumeSharedAudio } from "@/lib/audio-context";
+import { resumeSharedAudio, sharedAudioContext } from "@/lib/audio-context";
 import { type StopAnnouncePayload } from "@/lib/announce";
 import {
   playPassengerStopAnnouncement,
@@ -61,6 +61,7 @@ import { setNowPlaying, setPlaybackState } from "@/lib/media-session";
 import type { MediaConnection } from "peerjs";
 import DataSheet from "@/components/DataSheet";
 import DriverInfoBadge from "@/components/DriverInfoBadge";
+import { TELSIZ_MAX_MS, type TelsizSpeakerPayload } from "@/lib/telsiz";
 import { MAX_SONG_BYTES, sendSong, type SongAckPayload } from "@/lib/song-request";
 import PassengerTelsiz from "@/components/PassengerTelsiz";
 import { applyDelta } from "@/lib/journey-log";
@@ -252,6 +253,10 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
   const radioCallRef = useRef<MediaConnection | null>(null);
   // Gelen ses akışı: <audio> henüz DOM'da olmasa bile saklanır, mount olunca bağlanır.
   const radioStreamRef = useRef<MediaStream | null>(null);
+  const radioMeterRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const [radioAnalyser, setRadioAnalyser] = useState<AnalyserNode | null>(null);
+  // Yolcu telsizde konuşurken kendi sesi yayından geri gelir; yankı olmasın diye radyosu susar.
+  const selfTalkingRef = useRef(false);
   const [radioStreamOk, setRadioStreamOk] = useState(false);
   const radioStreamOkRef = useRef(false);
   radioStreamOkRef.current = radioStreamOk;
@@ -311,12 +316,14 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
   const activeRoutePath = useTrimmedRoutePath(routePath, busPos);
   const rawVehicle = driver?.vehicle;
   const driverVehicle = isVehicleId(rawVehicle) ? rawVehicle : DEFAULT_VEHICLE;
-  // Şoför sürücü gözüne geçince yolcu da geçer; yolcu "Haritaya dön" ile çıkabilir.
-  const driverCockpit = driver?.cockpit === true;
-  const [cockpitOn, setCockpitOn] = useState(false);
+  // Telsizde konuşan kişi: plaka rozeti konuşma boyunca adı ve durağı gösterir.
+  const [speaker, setSpeaker] = useState<TelsizSpeakerPayload | null>(null);
   useEffect(() => {
-    setCockpitOn(driverCockpit);
-  }, [driverCockpit]);
+    if (!speaker) return;
+    // "Bitti" paketi kaybolursa rozet takılı kalmasın.
+    const id = window.setTimeout(() => setSpeaker(null), TELSIZ_MAX_MS + 8000);
+    return () => window.clearTimeout(id);
+  }, [speaker]);
 
   useEffect(() => {
     setBaseStops(getActiveStops());
@@ -505,6 +512,9 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
         } else if (p?.type === "guess-board") {
           const rows = (p as GuessBoardPayload).rows;
           if (Array.isArray(rows)) setGuessBoard(rows);
+        } else if ((p as { type?: string })?.type === "telsiz-speaker") {
+          const s = p as unknown as TelsizSpeakerPayload;
+          setSpeaker(s.who ? s : null);
         } else if (p?.type === "route") {
           const incoming = (p as DriverRoutePayload).stops;
           if (Array.isArray(incoming) && incoming.length >= 2) setDriverStops(incoming);
@@ -573,6 +583,40 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
 
     // Şoförün radyo yayını (WebRTC media call)
     peer.on("call", (call) => {
+      // Şoförün özel konuşması: radyo yayınından ayrı gelir, radyo çağrısını kapatmaz.
+      if ((call.metadata as { type?: string } | undefined)?.type === "telsiz-private") {
+        try {
+          call.answer();
+        } catch {
+          /* ignore */
+        }
+        // Tarayıcılar uzak sesi yalnız Web Audio'ya bağlanınca susturur; sessiz bir oynatıcı da tutulur.
+        const holder = new Audio();
+        holder.muted = true;
+        holder.setAttribute("playsinline", "");
+        let node: MediaStreamAudioSourceNode | null = null;
+        call.on("stream", (stream) => {
+          holder.srcObject = stream;
+          const ctx = sharedAudioContext();
+          try {
+            if (!ctx) throw new Error("ses yok");
+            node = ctx.createMediaStreamSource(stream);
+            node.connect(ctx.destination);
+          } catch {
+            holder.muted = false;
+          }
+          void holder.play().catch(() => undefined);
+        });
+        const done = () => {
+          node?.disconnect();
+          node = null;
+          holder.pause();
+          holder.srcObject = null;
+        };
+        call.on("close", done);
+        call.on("error", done);
+        return;
+      }
       // #22: yeni çağrı gelince eskisini kapat (çift ses / eko biter)
       const prev = radioCallRef.current;
       if (prev && prev !== call) {
@@ -591,6 +635,22 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
       call.on("stream", (stream) => {
         radioStreamRef.current = stream;
         setRadioStreamOk(true);
+        // Ses çubukları için yayındaki gerçek ses ölçülür (hoparlöre bağlanmaz).
+        try {
+          const ctx = sharedAudioContext();
+          if (ctx) {
+            radioMeterRef.current?.disconnect();
+            const source = ctx.createMediaStreamSource(stream);
+            const meter = ctx.createAnalyser();
+            meter.fftSize = 128;
+            meter.smoothingTimeConstant = 0.7;
+            source.connect(meter);
+            radioMeterRef.current = source;
+            setRadioAnalyser(meter);
+          }
+        } catch {
+          /* ölçüm yoksa hazır animasyon oynar */
+        }
         const el = radioAudioRef.current;
         if (!el) return;
         el.srcObject = stream;
@@ -709,7 +769,7 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
     const stream = radioStreamRef.current;
     if (stream && el.srcObject !== stream) el.srcObject = stream;
     el.volume = volumeRef.current * (duckRef.current ? 0.12 : 1);
-    el.muted = !radioOnRef.current;
+    el.muted = !radioOnRef.current || selfTalkingRef.current;
     if (radioOnRef.current) void el.play().catch(() => undefined);
   };
 
@@ -1014,6 +1074,20 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
   const radioLive = Boolean(radio?.playing);
   radioLiveRef.current = radioLive;
 
+  // Tarayıcı dokunuş olmadan ses açtırmaz: yolcu ekrana ilk dokunduğunda radyo ve telsiz
+  // sesi kendiliğinden açılır. Yolcu sesi kendi kapattıysa bir daha zorla açılmaz.
+  const radioOffByUserRef = useRef(false);
+  const enableRadioRef = useRef(enableRadio);
+  enableRadioRef.current = enableRadio;
+  useEffect(() => {
+    if (radioOn) return;
+    const unlock = () => {
+      if (!radioOffByUserRef.current) enableRadioRef.current();
+    };
+    window.addEventListener("pointerdown", unlock, { once: true });
+    return () => window.removeEventListener("pointerdown", unlock);
+  }, [radioOn]);
+
   const radyoTab = (
     <PassengerRadio
       radio={radio}
@@ -1022,17 +1096,30 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
       streamOk={radioStreamOk}
       touched={radioTouched}
       volume={radioVolume}
-      onToggle={() => (radioOn ? setRadioOn(false) : enableRadio())}
+      onToggle={() => {
+        if (radioOn) {
+          radioOffByUserRef.current = true;
+          setRadioOn(false);
+        } else enableRadio();
+      }}
       onVolume={setRadioVolume}
       onSong={(file) => void sendSongFile(file)}
       songPct={songPct}
       songMsg={songMsg}
+      analyser={radioAnalyser}
+      barsOn={radioOn && radioStreamOk}
     >
       <PassengerTelsiz
+        onTalking={(on) => {
+          selfTalkingRef.current = on;
+          applyRadioVolume();
+        }}
         peerRef={peerRef}
         connRef={connRef}
         connected={status === "connected"}
         label={riderName.trim() || (selectedStop ? `${selectedStop.name} yolcusu` : "Yolcu")}
+        name={riderName.trim()}
+        stopName={selectedStop?.name ?? ""}
         radioOn={radioOn}
       />
     </PassengerRadio>
@@ -1087,9 +1174,7 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
     <div className="relative h-full min-h-0 overflow-hidden bg-background">
       <div
         className="absolute inset-0 overflow-hidden"
-        style={
-          { "--map-bottom-inset": cockpitOn ? "0px" : `${sheetPeek}px` } as React.CSSProperties
-        }
+        style={{ "--map-bottom-inset": `${sheetPeek}px` } as React.CSSProperties}
       >
         <ClientOnly fallback={null}>
           <Suspense fallback={null}>
@@ -1099,8 +1184,7 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
               busPosition={busPos}
               routePath={activeRoutePath}
               vehicle={driverVehicle}
-              cockpitOn={cockpitOn}
-              onCockpitChange={setCockpitOn}
+              cockpitButton={false}
               busHeading={driver?.heading ?? null}
               busSpeedKmh={driver?.speedKmh ?? null}
               foggy={foggy}
@@ -1126,25 +1210,23 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
           km/s
         </span>
       </div>
-      {!cockpitOn && <DriverInfoBadge />}
-      {!cockpitOn && (
-        <PassengerSheet
-          stops={routeStops}
-          passedIds={passedIds}
-          selectedStopId={selectedStopId}
-          onSelectStop={setSelectedStopId}
-          eta={etaText}
-          stopEtaText={sheetStopEta}
-          live={status === "connected" && busPos !== null}
-          connecting={status === "connecting"}
-          big={driveMode}
-          push={push}
-          urgent={
-            status === "connected" && busPos !== null && alertOn && approachCue(approachStage).pulse
-          }
-          onPeekHeight={onSheetPeek}
-        />
-      )}
+      <DriverInfoBadge speaker={status === "connected" ? speaker : null} />
+      <PassengerSheet
+        stops={routeStops}
+        passedIds={passedIds}
+        selectedStopId={selectedStopId}
+        onSelectStop={setSelectedStopId}
+        eta={etaText}
+        stopEtaText={sheetStopEta}
+        live={status === "connected" && busPos !== null}
+        connecting={status === "connecting"}
+        big={driveMode}
+        push={push}
+        urgent={
+          status === "connected" && busPos !== null && alertOn && approachCue(approachStage).pulse
+        }
+        onPeekHeight={onSheetPeek}
+      />
     </div>
   );
 

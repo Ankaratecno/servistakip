@@ -84,6 +84,7 @@ import { ingestAutoAnnounce, initialAutoAnnounceState } from "@/lib/auto-stop-an
 import { ingestDepartureGreeting, initialDepartureGreetingState } from "@/lib/departure-greeting";
 import DataSheet from "@/components/DataSheet";
 import DriverInfoBadge from "@/components/DriverInfoBadge";
+import type { TelsizSpeakerPayload } from "@/lib/telsiz";
 import WeatherCard from "@/components/WeatherCard";
 import {
   ARRIVAL_RADIUS_M,
@@ -545,6 +546,19 @@ function DriverApp({
     connectionsRef.current.forEach((c) => {
       try {
         if (c.open) c.send(payload);
+      } catch {
+        /* ignore */
+      }
+    });
+  };
+
+  // Telsizde konuşan (şoför ya da yolcu) herkese duyurulur; plaka rozeti bunu gösterir.
+  const [speaker, setSpeaker] = useState<TelsizSpeakerPayload | null>(null);
+  const broadcastSpeaker = (payload: TelsizSpeakerPayload, toPeerId?: string) => {
+    setSpeaker(payload.who ? payload : null);
+    connectionsRef.current.forEach((c) => {
+      try {
+        if (c.open && (!toPeerId || c.peer === toPeerId)) c.send(payload);
       } catch {
         /* ignore */
       }
@@ -1537,7 +1551,7 @@ function DriverApp({
               />
             </Suspense>
           </div>
-          {!cockpitOn && <DriverInfoBadge />}
+          {!cockpitOn && <DriverInfoBadge speaker={speaker} />}
           <button
             type="button"
             aria-label="Hız göstergesini büyüt"
@@ -1569,6 +1583,8 @@ function DriverApp({
               connectionsRef={connectionsRef}
               radioStreamRef={radioStreamRef}
               broadcast={broadcastRadio}
+              onSpeaker={broadcastSpeaker}
+              riders={riders}
               listeningCount={radioAudio.listening}
               receivingCount={radioAudio.receiving}
             />

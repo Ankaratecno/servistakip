@@ -3,9 +3,9 @@
  * sayfa gezinmeleri "önce ağ, olmazsa önbellek" mantığıyla servis edilir.
  * Statik dosyalar (js/css/font/görsel) önbellekten hızlı döner, arka planda tazelenir.
  */
-const CACHE = "acrob-shell-v2";
+const CACHE = "acrob-shell-v3";
 const BASE = new URL("./", self.registration.scope).pathname;
-const SHELL = [BASE, `${BASE}manifest.webmanifest`, `${BASE}favicon.ico`];
+const SHELL = [BASE, `${BASE}manifest.webmanifest`, `${BASE}favicon.ico`, `${BASE}icon-192.png`];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

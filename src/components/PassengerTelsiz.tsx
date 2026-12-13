@@ -11,14 +11,22 @@ export default function PassengerTelsiz({
   connRef,
   connected,
   label,
+  name = "",
+  stopName = "",
   radioOn,
+  onTalking,
 }: {
   peerRef: React.MutableRefObject<Peer | null>;
   connRef: React.MutableRefObject<DataConnection | null>;
   connected: boolean;
   label: string;
+  /** Haritadaki rozet için: yolcunun adı ve durağı ayrı ayrı gider. */
+  name?: string;
+  stopName?: string;
   /** Şoförün cevabı radyo sesinden gelir; kapalıysa yolcuya hatırlatılır. */
   radioOn: boolean;
+  /** Mandal açıkken true: yolcunun kendi radyosu yankı yapmasın diye susturulur. */
+  onTalking?: (on: boolean) => void;
 }) {
   const [state, setState] = useState<"idle" | "opening" | "talking">("idle");
   const [message, setMessage] = useState<string | null>(null);
@@ -109,7 +117,12 @@ export default function PassengerTelsiz({
       await openTelsizMicrophone(ctx, destination, controller.signal);
       if (controller.signal.aborted) return;
       const call = peer.call(DRIVER_PEER_ID, destination.stream, {
-        metadata: { type: "telsiz", label: label.slice(0, 60) },
+        metadata: {
+          type: "telsiz",
+          label: label.slice(0, 60),
+          name: name.slice(0, 40),
+          stop: stopName.slice(0, 60),
+        },
       });
       if (!call) throw new Error("Çağrı kurulamadı");
       callRef.current = call;
@@ -131,6 +144,12 @@ export default function PassengerTelsiz({
       setMessage("Mikrofon açılamadı. Tarayıcının mikrofon iznini kontrol et.");
     }
   };
+
+  const onTalkingRef = useRef(onTalking);
+  onTalkingRef.current = onTalking;
+  useEffect(() => {
+    onTalkingRef.current?.(state !== "idle");
+  }, [state]);
 
   const talking = state === "talking";
   const statusText = !connected
@@ -214,7 +233,7 @@ export default function PassengerTelsiz({
       ) : (
         <p className="mt-0.5 text-xs text-muted-foreground">
           {radioOn
-            ? "Sesiniz yalnızca şoföre gider · en fazla 30 saniye"
+            ? "Sesinizi bütün servis duyar · en fazla 30 saniye"
             : "Şoförün cevabını duymak için yukarıdan sesi açın"}
         </p>
       )}

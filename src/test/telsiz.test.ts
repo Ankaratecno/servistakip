@@ -124,3 +124,32 @@ describe("çift taraflı telsiz", () => {
     expect(canReceiveTelsiz(true, false, true)).toBe(false);
   });
 });
+
+describe("telsizde konuşan rozeti", () => {
+  it("hat boşken rozet plakada kalır", async () => {
+    const { speakerBadge } = await import("@/lib/telsiz");
+    expect(speakerBadge(null)).toBeNull();
+    expect(speakerBadge({ who: null })).toBeNull();
+  });
+
+  it("şoför konuşurken şoförü yazar", async () => {
+    const { speakerBadge } = await import("@/lib/telsiz");
+    expect(speakerBadge({ who: "driver" })).toEqual({ title: "Şoför konuşuyor", detail: null });
+  });
+
+  it("yolcu konuşurken adını ve durağını yazar", async () => {
+    const { speakerBadge } = await import("@/lib/telsiz");
+    expect(speakerBadge({ who: "rider", name: "Ali", stop: "30 Ağustos" })).toEqual({
+      title: "Ali konuşuyor",
+      detail: "30 Ağustos durağı",
+    });
+  });
+
+  it("adı yoksa yolcu der, durağı yine yazar", async () => {
+    const { speakerBadge } = await import("@/lib/telsiz");
+    expect(speakerBadge({ who: "rider", name: " ", stop: "Kızılay" })).toEqual({
+      title: "Yolcu konuşuyor",
+      detail: "Kızılay durağı",
+    });
+  });
+});

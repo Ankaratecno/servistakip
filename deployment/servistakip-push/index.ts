@@ -10,9 +10,14 @@ import {
   tomorrowTurkey,
   turkeyDate,
 } from "./rules.ts";
-const origins = ["https://ankaratecno.github.io", "https://servistakip.liveblog365.com"];
+const origins = [
+  "https://ankaratecno.github.io",
+  "https://tanerbaysal.liveblog365.com",
+  "https://servistakip.liveblog365.com",
+];
 const sites = [
   "https://ankaratecno.github.io/servistakip/",
+  "https://tanerbaysal.liveblog365.com/",
   "https://servistakip.liveblog365.com/",
 ];
 const text = z.string().min(1).max(160);

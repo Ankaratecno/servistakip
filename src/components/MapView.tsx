@@ -19,11 +19,7 @@ import {
   routeGeoJSON,
 } from "@/lib/map-style";
 import { requestMotionPermission, wheelAngleFromYaw, yawRate } from "@/lib/steering-gyro";
-import {
-  signedAngle,
-  steerAngle,
-  upcomingTurn,
-} from "@/lib/turn-signal";
+import { signedAngle, steerAngle, upcomingTurn } from "@/lib/turn-signal";
 import { DEFAULT_VEHICLE, type VehicleId } from "@/lib/vehicles";
 import { swapVehicle, vehicleBadge } from "@/components/map-vehicle";
 import { Eye, LocateFixed, Minus, Plus } from "lucide-react";
@@ -56,6 +52,8 @@ export interface MapViewProps {
   /** Sürücü gözü dışarıdan açılıp kapatılır (yolcu: şoförün yayınını izler). */
   cockpitOn?: boolean;
   onCockpitChange?: (on: boolean) => void;
+  /** false: sürücü gözü düğmesi gösterilmez (yolcu ekranı). */
+  cockpitButton?: boolean;
 }
 
 const STYLE_URL = "https://tiles.openfreemap.org/styles/dark";
@@ -145,6 +143,7 @@ export default function MapView({
   flat = false,
   cockpitOn,
   onCockpitChange,
+  cockpitButton = true,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);
@@ -693,7 +692,7 @@ export default function MapView({
           {tilted ? "3D" : "2D"}
         </Button>
       </div>
-      {busPosition && !flat && (
+      {busPosition && !flat && cockpitButton && (
         <Button
           type="button"
           variant="secondary"
@@ -725,13 +724,7 @@ export default function MapView({
 }
 
 /** Kadran yuvalarına oturan net dijital göstergeler (resim koordinatları 1008×1681). */
-function CockpitGauges({
-  speedKmh,
-  reversing,
-}: {
-  speedKmh: number | null;
-  reversing: boolean;
-}) {
+function CockpitGauges({ speedKmh, reversing }: { speedKmh: number | null; reversing: boolean }) {
   const speed = isNum(speedKmh) ? Math.max(0, Math.round(speedKmh)) : 0;
   const rpm = rpmFor(isNum(speedKmh) ? speedKmh : 0, reversing);
   const gear = gearFor(isNum(speedKmh) ? speedKmh : 0, reversing);

@@ -11,8 +11,16 @@ import {
   telsizCue,
   TELSIZ_CLOSE_MS,
   TELSIZ_MAX_MS,
+  type TelsizSpeakerPayload,
 } from "@/lib/telsiz";
 import type { RadioStatePayload } from "@/lib/radio";
+import type { Rider } from "@/lib/riders";
+import {
+  channelList,
+  currentChannel,
+  riderSpeechIsPublic,
+  stepChannel,
+} from "@/lib/telsiz-channel";
 import { loadBuffer, playJingle } from "@/lib/jingle";
 import { hourAnnouncementUrl, stationJingleUrl, requestAnnouncementUrl } from "@/lib/voice-assets";
 import { shouldPlayStationJingle } from "@/lib/station-jingle";
@@ -61,6 +69,8 @@ interface Track {
   url: string;
 }
 
+const NO_RIDERS: Rider[] = [];
+
 export default function DriverRadio({
   peerRef,
   connectionsRef,
@@ -69,6 +79,8 @@ export default function DriverRadio({
   listeningCount = 0,
   receivingCount = 0,
   active = true,
+  onSpeaker,
+  riders = NO_RIDERS,
 }: {
   peerRef: React.MutableRefObject<Peer | null>;
   connectionsRef: React.MutableRefObject<Set<DataConnection>>;
@@ -77,9 +89,26 @@ export default function DriverRadio({
   listeningCount?: number;
   receivingCount?: number;
   active?: boolean;
+  /** Telsizde konuşan değişince çağrılır; şoför bunu bütün yolculara duyurur. */
+  /** toPeerId verilirse yalnız o yolcuya (özel konuşma), verilmezse herkese duyurulur. */
+  onSpeaker?: (payload: TelsizSpeakerPayload, toPeerId?: string) => void;
+  /** Bağlı yolcular; telsiz kanalları (0601…) bu listeden çıkar. */
+  riders?: Rider[];
 }) {
+  // Telsiz kanalı: null genel servis, peer kimliği o yolcuyla özel konuşma.
+  const [targetPeer, setTargetPeer] = useState<string | null>(null);
+  const channels = channelList(riders);
+  const channel = currentChannel(channels, targetPeer);
+  const targetRef = useRef<string | null>(null);
+  targetRef.current = channel.peerId;
+  const channelsRef = useRef(channels);
+  channelsRef.current = channels;
+  const stepTelsizChannel = (step: 1 | -1 = 1) =>
+    setTargetPeer(stepChannel(channelsRef.current, targetRef.current, step).peerId);
+  const privateOutRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const privateCallRef = useRef<MediaConnection | null>(null);
+  const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
-  const [hardwareReady, setHardwareReady] = useState(false);
   const [hardwareSignal, setHardwareSignal] = useState<string | null>(null);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [index, setIndex] = useState(0);
@@ -193,6 +222,16 @@ export default function DriverRadio({
       monitorGainRef.current = monitorGain;
       destRef.current = dest;
       radioStreamRef.current = dest.stream;
+      // Ses çubukları yayına giden gerçek sesi (müzik, şoför ve yolcu konuşması) çizer.
+      try {
+        const meter = ctx.createAnalyser();
+        meter.fftSize = 128;
+        meter.smoothingTimeConstant = 0.7;
+        ctx.createMediaStreamSource(dest.stream).connect(meter);
+        setAnalyser(meter);
+      } catch {
+        /* ölçüm yoksa hazır animasyon oynar */
+      }
       // #23: yayın kaynağı yeni oluştu → mevcut tüm yolculara hemen çağrı at.
       window.setTimeout(() => callEveryone(true), 0);
     }
@@ -320,10 +359,11 @@ export default function DriverRadio({
       const ready = ctxRef.current!.state === "running";
       setListenReady(ready);
       setReceiveBlocked(!ready);
-      if (!ready) setMicErr("Telsiz sesi açılamadı. Bu düğmeye tekrar dokun.");
+      if (ready) setMicErr(null);
+      else setMicErr("Telsiz sesi açılamadı. Ekrana bir kez dokunun.");
       return ready;
     } catch {
-      setMicErr("Telsiz sesi açılamadı. Tarayıcının ses iznini kontrol et.");
+      setMicErr("Telsiz sesi açılamadı. Ekrana bir kez dokunun.");
       return false;
     }
   };
@@ -336,10 +376,16 @@ export default function DriverRadio({
     setOpeningTalk(false);
     setTalking(false);
     setTelsizMicrophoneActive(false);
+    const wasPrivate = privateOutRef.current !== null;
+    privateCallRef.current?.close();
+    privateCallRef.current = null;
+    privateOutRef.current?.disconnect();
+    privateOutRef.current = null;
     if (!talkingRef.current) return;
     talkingRef.current = false;
+    onSpeaker?.({ type: "telsiz-speaker", who: null, ts: Date.now() });
     const ctx = ctxRef.current;
-    if (ctx && gainRef.current) telsizCue(ctx, gainRef.current, true);
+    if (ctx && gainRef.current && !wasPrivate) telsizCue(ctx, gainRef.current, true);
     duckTimerRef.current = window.setTimeout(() => {
       duckTimerRef.current = null;
       if (!incomingRef.current && !talkAbortRef.current) duck(false);
@@ -355,12 +401,27 @@ export default function DriverRadio({
     try {
       ensureGraph();
       const ctx = ctxRef.current!;
-      await openTelsizMicrophone(ctx, destRef.current!, controller.signal);
-      if (controller.signal.aborted) return;
-      duck(true);
-      callEveryone();
-      telsizCue(ctx, gainRef.current!);
+      const target = targetRef.current;
+      if (target) {
+        // Özel kanal: şoförün sesi yayına karışmaz, yalnız seçili yolcuya ayrı bir çağrıyla gider.
+        const peer = peerRef.current;
+        if (!peer) throw new Error("Bağlantı yok");
+        const out = ctx.createMediaStreamDestination();
+        privateOutRef.current = out;
+        await openTelsizMicrophone(ctx, out, controller.signal);
+        if (controller.signal.aborted) return;
+        privateCallRef.current =
+          peer.call(target, out.stream, { metadata: { type: "telsiz-private" } }) ?? null;
+        telsizCue(ctx, out);
+      } else {
+        await openTelsizMicrophone(ctx, destRef.current!, controller.signal);
+        if (controller.signal.aborted) return;
+        duck(true);
+        callEveryone();
+        telsizCue(ctx, gainRef.current!);
+      }
       talkingRef.current = true;
+      onSpeaker?.({ type: "telsiz-speaker", who: "driver", ts: Date.now() }, target ?? undefined);
       setTalking(true);
       setTelsizMicrophoneActive(true);
       setOpeningTalk(false);
@@ -390,6 +451,9 @@ export default function DriverRadio({
         return;
       }
       incomingRef.current = call;
+      // Yolcu sesi bütün servise duyurulur; şoför o yolcuyu özel kanala aldıysa yalnız şoför duyar.
+      const isPublic = riderSpeechIsPublic(targetRef.current, call.peer);
+      let mix: MediaStreamAudioSourceNode | null = null;
       let player: HTMLAudioElement | null = null;
       let heard = false;
       let done = false;
@@ -412,8 +476,11 @@ export default function DriverRadio({
           if (incomingAudioRef.current === player) incomingAudioRef.current = null;
         }
         audioContext?.removeEventListener("statechange", audioStateChanged);
+        mix?.disconnect();
+        mix = null;
         call.close();
         setReceiving(null);
+        if (heard) onSpeaker?.({ type: "telsiz-speaker", who: null, ts: Date.now() });
         setReceiveBlocked(false);
         const ctx = ctxRef.current;
         if (heard && ctx?.state === "running") telsizCue(ctx, ctx.destination, true);
@@ -440,8 +507,24 @@ export default function DriverRadio({
           heard = true;
           telsizCue(ctx, ctx.destination);
           duck(true);
+          if (isPublic && destRef.current) {
+            // Ses yukarıdaki oynatıcıya da bağlı olduğu için Web Audio'da sessiz kalmaz.
+            mix = ctx.createMediaStreamSource(stream);
+            mix.connect(destRef.current);
+            callEveryone();
+          }
           setReceiving(
             typeof call.metadata?.label === "string" ? call.metadata.label.slice(0, 60) : "Yolcu",
+          );
+          onSpeaker?.(
+            {
+              type: "telsiz-speaker",
+              who: "rider",
+              name: typeof call.metadata?.name === "string" ? call.metadata.name.slice(0, 40) : "",
+              stop: typeof call.metadata?.stop === "string" ? call.metadata.stop.slice(0, 60) : "",
+              ts: Date.now(),
+            },
+            isPublic ? undefined : call.peer,
           );
           audioStateChanged();
           void ctx
@@ -1071,11 +1154,16 @@ export default function DriverRadio({
       else void startTalk();
     },
     stop: stopTalk,
-    next,
+    // Müzik istasyonunda ileri ok parça atlar; telsiz kanalında konuşulacak kişiyi seçer.
+    next: () => {
+      if (stationOf(stationRef.current).talkOnly) stepTelsizChannel(1);
+      else next();
+    },
     prev,
   };
+  // Yayın başlar başlamaz araç tuşları bağlanır: geri ok telsiz mandalı, ileri ok sonraki parça.
   useEffect(() => {
-    if (!hardwareReady || !active) {
+    if (!active) {
       setMediaHandlers({
         next: () => hardwareActions.current.next(),
         prev: () => hardwareActions.current.prev(),
@@ -1086,10 +1174,31 @@ export default function DriverRadio({
       toggle: () => hardwareActions.current.toggle(),
       stop: () => hardwareActions.current.stop(),
       next: () => hardwareActions.current.next(),
-      prev: () => hardwareActions.current.prev(),
       onSignal: setHardwareSignal,
     });
-  }, [hardwareReady, active]);
+  }, [active]);
+  // Telsiz dinleme de yayınla birlikte kendiliğinden açılır. Tarayıcı sesi
+  // engellerse (ör. otomatik başlatmada dokunuş yokken) ilk dokunuşta yeniden denenir.
+  const enableListeningRef = useRef(enableTelsizListening);
+  enableListeningRef.current = enableTelsizListening;
+  useEffect(() => {
+    if (!active) return;
+    let done = false;
+    const attempt = () => {
+      if (done) return;
+      void enableListeningRef.current().then((ready) => {
+        if (!ready || done) return;
+        done = true;
+        window.removeEventListener("pointerdown", attempt);
+      });
+    };
+    window.addEventListener("pointerdown", attempt);
+    attempt();
+    return () => {
+      done = true;
+      window.removeEventListener("pointerdown", attempt);
+    };
+  }, [active]);
   useEffect(() => {
     if (!active) stopTalk();
   }, [active]);
@@ -1220,9 +1329,67 @@ export default function DriverRadio({
     station,
     ts: Date.now(),
   };
+  const stationChips = (
+    <div className="mt-2 flex justify-center gap-2" aria-label="Radyo istasyonu">
+      {STATIONS.map((item) => (
+        <button
+          type="button"
+          key={item.id}
+          aria-pressed={item.id === station}
+          onClick={() => void switchStation(item.id)}
+          className={`min-h-8 min-w-0 flex-1 rounded-full border px-2 text-[10px] font-bold ${item.id === station ? "border-primary text-primary" : "border-border text-muted-foreground"}`}
+        >
+          {item.short}
+        </button>
+      ))}
+    </div>
+  );
   return (
     <div className="relative h-full min-h-0">
       <PassengerRadio
+        channelLabel={`CH ${channel.code} · ${channel.label}`}
+        analyser={analyser}
+        barsOn={playing || !!onAir || talking || receiving !== null}
+        talkControls={
+          <div>
+            <div
+              className="flex items-center justify-between gap-2"
+              aria-label="Telsiz kanalı"
+              onTouchStart={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => stepTelsizChannel(-1)}
+                disabled={talking || channels.length < 2}
+                aria-label="Önceki kanal"
+                className="h-10 w-10 shrink-0 rounded-full border border-border text-lg font-black disabled:opacity-40"
+              >
+                ‹
+              </button>
+              <div className="min-w-0 text-center leading-tight">
+                <div className="truncate text-sm font-black">
+                  {channel.code} · {channel.label}
+                </div>
+                <div className="text-[10px] text-muted-foreground">
+                  {channel.peerId ? "Özel konuşma: yalnız bu yolcu duyar" : "Herkes duyar"}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => stepTelsizChannel(1)}
+                disabled={talking || channels.length < 2}
+                aria-label="Sonraki kanal"
+                className="h-10 w-10 shrink-0 rounded-full border border-border text-lg font-black disabled:opacity-40"
+              >
+                ›
+              </button>
+            </div>
+            {stationChips}
+            <p className="mt-2 text-center text-[11px] text-muted-foreground">
+              {listeningCount} dinliyor
+            </p>
+          </div>
+        }
         radio={radioState}
         live={playing || !!onAir}
         on={playing}
@@ -1286,12 +1453,25 @@ export default function DriverRadio({
                   : "Hat hazır"}
           </div>
           <div className="telsiz-ring relative mt-3 flex h-28 w-28 items-center justify-center">
+            {talking && (
+              <>
+                <span className="ptt-ring absolute inset-0 rounded-full border-2 border-live" />
+                <span
+                  className="ptt-ring absolute inset-0 rounded-full border-2 border-live"
+                  style={{ animationDelay: "0.75s" }}
+                />
+              </>
+            )}
             <button
               type="button"
               disabled={!active || receiving !== null}
               aria-pressed={talking}
               aria-label="Basılı tut, yolculara seslen"
-              className={`telsiz-button flex h-24 w-24 select-none items-center justify-center rounded-full border-4 border-primary/30 bg-primary text-primary-foreground transition disabled:opacity-40 ${talking ? "ring-4 ring-live/40" : ""}`}
+              className={`telsiz-button relative flex h-24 w-24 select-none items-center justify-center rounded-full border-4 shadow-[0_10px_30px_oklch(0_0_0/0.5)] transition-transform duration-100 disabled:opacity-40 ${
+                talking
+                  ? "scale-95 border-live/40 bg-live text-live-foreground"
+                  : "border-primary/30 bg-primary text-primary-foreground active:scale-95"
+              }`}
               style={{ touchAction: "none" }}
               onPointerDown={(e) => {
                 if (e.button !== 0) return;
@@ -1321,35 +1501,24 @@ export default function DriverRadio({
             </button>
           </div>
           <p className="mt-2 text-sm font-semibold">
-            {talking ? "Konuşun, bırakınca kapanır" : "Basılı tut, yolculara seslen"}
+            {talking
+              ? "Konuşun, bırakınca kapanır"
+              : channel.peerId
+                ? `Basılı tut, ${channel.label} ile konuş`
+                : "Basılı tut, yolculara seslen"}
           </p>
-          <button
-            type="button"
-            disabled={!active}
-            onClick={async () => {
-              if (hardwareReady) {
-                setHardwareReady(false);
-                stopTalk();
-              } else if (await enableTelsizListening()) setHardwareReady(true);
-            }}
-            className="min-h-8 text-[11px] font-semibold text-primary"
-          >
-            {!active
-              ? "Araç tuşları için seferi başlatın"
-              : hardwareReady
-                ? "Araç tuşları açık · kapat"
-                : "Dinlemeyi ve araç tuşlarını aç"}
-          </button>
           <p className="text-[10px] text-muted-foreground">
             {hardwareSignal
               ? `Son sinyal: ${hardwareSignal}`
-              : hardwareReady
-                ? "Ahize / Play-Pause · bir bas aç, tekrar bas kapat"
-                : "Araç tuşları desteği telefona ve teybe bağlıdır"}
+              : active
+                ? talkOnly
+                  ? "Direksiyon geri ok: bir bas aç, tekrar bas kapat · ileri ok: kişi seç"
+                  : "Direksiyon geri ok: bir bas aç, tekrar bas kapat · ileri ok: sonraki parça"
+                : "Telsiz ve direksiyon tuşları yayın başlayınca kendiliğinden açılır"}
           </p>
           {(micErr || receiveBlocked) && (
             <p role="alert" className="text-xs text-destructive">
-              {micErr ?? "Yolcu sesini duymak için dinlemeyi açın."}
+              {micErr ?? "Yolcu sesini duymak için ekrana bir kez dokunun."}
             </p>
           )}
         </div>
@@ -1372,19 +1541,7 @@ export default function DriverRadio({
             </button>
           </div>
           <div className="radio-sheet-content">
-            <div className="mt-2 flex justify-center gap-2" aria-label="Radyo istasyonu">
-              {STATIONS.map((item) => (
-                <button
-                  type="button"
-                  key={item.id}
-                  aria-pressed={item.id === station}
-                  onClick={() => void switchStation(item.id)}
-                  className={`min-h-8 min-w-0 flex-1 rounded-full border px-2 text-[10px] font-bold ${item.id === station ? "border-primary text-primary" : "border-border text-muted-foreground"}`}
-                >
-                  {item.short}
-                </button>
-              ))}
-            </div>
+            {stationChips}
             {!talkOnly && (
               <label className="block py-3 text-sm font-semibold">
                 Müzik dosyaları seç

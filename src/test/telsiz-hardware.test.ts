@@ -9,7 +9,6 @@ function setup(unsupported = false) {
   const toggle = vi.fn(),
     stop = vi.fn(),
     next = vi.fn(),
-    prev = vi.fn(),
     onSignal = vi.fn();
   vi.stubGlobal("navigator", {
     mediaSession: {
@@ -20,8 +19,8 @@ function setup(unsupported = false) {
     } as unknown as MediaSession,
   });
   vi.spyOn(document, "hidden", "get").mockReturnValue(false);
-  const clean = bindTelsizHardware({ toggle, stop, next, prev, onSignal });
-  return { handlers, toggle, stop, next, prev, clean };
+  const clean = bindTelsizHardware({ toggle, stop, next, onSignal });
+  return { handlers, toggle, stop, next, clean };
 }
 describe("araç telsiz kontrolleri", () => {
   it.each(["play", "pause", "togglemicrophone"])(
@@ -53,13 +52,24 @@ describe("araç telsiz kontrolleri", () => {
     expect(s.toggle).toHaveBeenCalledTimes(1);
     s.clean();
   });
-  it("ok tuşları müziği değiştirir, telsizi açmaz", () => {
+  it("ileri ok müziği değiştirir, telsizi açmaz", () => {
     const s = setup();
     s.handlers.get("nexttrack")?.();
-    s.handlers.get("previoustrack")?.();
     expect(s.next).toHaveBeenCalledTimes(1);
-    expect(s.prev).toHaveBeenCalledTimes(1);
     expect(s.toggle).not.toHaveBeenCalled();
+    s.clean();
+  });
+  it("geri ok telsiz mandalıdır, müziği değiştirmez", () => {
+    const s = setup();
+    s.handlers.get("previoustrack")?.();
+    expect(s.toggle).toHaveBeenCalledTimes(1);
+    expect(s.next).not.toHaveBeenCalled();
+    s.clean();
+  });
+  it("klavyeden gelen geri ok sinyali de telsizi açıp kapatır", () => {
+    const s = setup();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "MediaTrackPrevious" }));
+    expect(s.toggle).toHaveBeenCalledTimes(1);
     s.clean();
   });
   it("gizli sayfa sinyali mikrofon açmaz ve ayrılırken kontroller kaldırılır", () => {

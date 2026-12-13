@@ -64,9 +64,11 @@ export async function enableWebPush(stop: { id: string; name: string }, riderNam
     throw new Error(
       "Bu tarayıcı Web Push desteklemiyor. iPhone’da siteyi ana ekrana ekleyip oradan açın.",
     );
-  const permittedHost = ["ankaratecno.github.io", "servistakip.liveblog365.com"].includes(
-    location.hostname,
-  );
+  const permittedHost = [
+    "ankaratecno.github.io",
+    "tanerbaysal.liveblog365.com",
+    "servistakip.liveblog365.com",
+  ].includes(location.hostname);
   if (!permittedHost)
     throw new Error(
       "Bildirimler yalnızca yayındaki sitenizde açılır; bu önizlemede kayıt yapılmaz.",

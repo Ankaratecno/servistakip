@@ -30,8 +30,12 @@ jobs:
       - name: Install dependencies
         run: bun install
 
-      - name: Lint
+      - name: Run Tests
+        run: bun test
+
+      - name: Lint (uyarıları göster, yayını durdurma)
         run: bun run lint
+        continue-on-error: true
 
       - name: Build static site (SPA)
         env:

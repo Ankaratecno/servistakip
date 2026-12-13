@@ -37,37 +37,34 @@ export function vibrate(pattern: number | number[]) {
   }
 }
 
-/** Yükselen iki tonlu kısa alarm (paylaşılan AudioContext — #31). */
-export function alarmTone() {
+/** Yumuşak iki notalı kısa "di-dii" (paylaşılan AudioContext — #31). */
+export function gentleChime() {
   try {
     const ctx = sharedAudioContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const gain = ctx.createGain();
-    gain.gain.value = 0.0001;
-    gain.connect(ctx.destination);
-    const osc = ctx.createOscillator();
-    osc.type = "triangle";
-    osc.connect(gain);
-    // 3 kez "di-dii"
-    for (let i = 0; i < 3; i++) {
-      const t = now + i * 0.5;
-      osc.frequency.setValueAtTime(880, t);
-      osc.frequency.setValueAtTime(1320, t + 0.16);
-      gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
-    }
-    osc.start(now);
-    osc.stop(now + 1.6);
-    osc.onended = () => {
-      try {
-        osc.disconnect();
-        gain.disconnect();
-      } catch {
-        /* ignore */
-      }
-    };
+    [660, 880].forEach((frequency, index) => {
+      const start = now + index * 0.18;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.12, start + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.42);
+      gain.connect(ctx.destination);
+      const osc = ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.value = frequency;
+      osc.connect(gain);
+      osc.start(start);
+      osc.stop(start + 0.45);
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+          /* ignore */
+        }
+      };
+    });
   } catch {
     /* ignore */
   }
@@ -81,15 +78,6 @@ export async function ensureNotificationPermission(): Promise<boolean> {
     return (await Notification.requestPermission()) === "granted";
   } catch {
     return false;
-  }
-}
-
-export function notify(title: string, body: string) {
-  try {
-    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-    new Notification(title, { body, tag: "acrob-approach", renotify: true } as NotificationOptions);
-  } catch {
-    /* ignore */
   }
 }
 
@@ -129,11 +117,24 @@ export interface ApproachInput {
   approaching?: boolean;
 }
 
-export function stageLabel(stage: ApproachStage): string {
-  if (stage === "door") return "Ulaştı";
-  if (stage === "arriving") return "2 dakika";
-  if (stage === "near") return "5 dakika";
-  return "Uzakta";
+export interface ApproachCue {
+  /** Durak kartının kenarında amber nabız. */
+  pulse: boolean;
+  /** Tek seferlik yumuşak bip. */
+  chime: boolean;
+  /** Kısa titreşim (ms); yoksa null. */
+  vibrateMs: number | null;
+}
+
+/**
+ * Uygulama açıkken aşamaya göre verilen nazik işaret. 5 dakikada ekranda hiçbir
+ * şey olmaz (bildirim zaten gelir); 2 dakikada kart nabız atar, bir kez bip ve
+ * kısa titreşim verilir; kapıda yalnızca nabız sürer.
+ */
+export function approachCue(stage: ApproachStage): ApproachCue {
+  if (stage === "arriving") return { pulse: true, chime: true, vibrateMs: 80 };
+  if (stage === "door") return { pulse: true, chime: false, vibrateMs: null };
+  return { pulse: false, chime: false, vibrateMs: null };
 }
 
 /**
@@ -164,52 +165,6 @@ export function ingestApproach(state: ApproachState, input: ApproachInput): Appr
   if (!approaching) return { stage: prev, changed: false };
   state.stage = stage;
   return { stage, changed: true };
-}
-
-// ---------- #40: uyarı geçmişi ----------
-
-export interface AlertHistoryItem {
-  stage: ApproachStage;
-  stopName: string;
-  text: string;
-  ts: number;
-}
-
-const HISTORY_KEY = "acrob-alert-history";
-const HISTORY_MAX = 12;
-
-export function loadAlertHistory(): AlertHistoryItem[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = localStorage.getItem(HISTORY_KEY);
-    if (!raw) return [];
-    const arr = JSON.parse(raw) as AlertHistoryItem[];
-    return Array.isArray(arr) ? arr.slice(0, HISTORY_MAX) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function pushAlertHistory(
-  list: AlertHistoryItem[],
-  item: AlertHistoryItem,
-): AlertHistoryItem[] {
-  const next = [item, ...list].slice(0, HISTORY_MAX);
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-  } catch {
-    /* ignore */
-  }
-  return next;
-}
-
-export function clearAlertHistory(): AlertHistoryItem[] {
-  try {
-    localStorage.removeItem(HISTORY_KEY);
-  } catch {
-    /* ignore */
-  }
-  return [];
 }
 
 /**

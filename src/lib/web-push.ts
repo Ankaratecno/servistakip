@@ -3,6 +3,26 @@ export const PROJECT_URL = "https://ubhmmzonjbwvgwgojldj.supabase.co";
 export const PUBLIC_KEY = "sb_publishable_kDFs8jcv2q_Fx8RYzPoQaw_PFszCuVn";
 const API = `${PROJECT_URL}/functions/v1/servistakip-push`;
 const TOKEN_KEY = "servistakip-push-owner";
+const ENROLLED_KEY = "servistakip-push-stop";
+
+/** Bu cihazda bildirim kaydı hangi durak için açık; kapalıysa null. */
+export function enrolledStopId(): string | null {
+  try {
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return null;
+    return localStorage.getItem(ENROLLED_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function rememberEnrolledStop(stopId: string | null) {
+  try {
+    if (stopId) localStorage.setItem(ENROLLED_KEY, stopId);
+    else localStorage.removeItem(ENROLLED_KEY);
+  } catch {
+    /* ignore */
+  }
+}
 export async function pushRequest(
   action: string,
   data: Record<string, unknown> = {},
@@ -49,7 +69,7 @@ export async function enableWebPush(stop: { id: string; name: string }, riderNam
   );
   if (!permittedHost)
     throw new Error(
-      "Web Push iki yayın adresinizde açılır; Lovable önizlemesinde bildirim kaydı yapılmaz.",
+      "Bildirimler yalnızca yayındaki sitenizde açılır; bu önizlemede kayıt yapılmaz.",
     );
   const permission = await Notification.requestPermission();
   if (permission !== "granted")

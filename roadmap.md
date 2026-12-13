@@ -34,3 +34,11 @@
 - [x] Güvenli gönderim, durak ETA ve gece zamanlama kodları/testleri
 - [x] İlk hareket bildiriminde durak bazlı süre ve ayrıca 5 dakika bildirimi
 - [ ] Harici Supabase SQL, işlev ve gizli anahtar kurulumu — kullanıcı panelinde uygulanması gerekiyor
+
+## Sade arayüz (3 sekme)
+- [x] Yolcu ekranı: harita üstünde alt kart (durağınız, kalan süre, yoklama, açılınca dikey durak listesi) ve 3 sekme
+- [x] Yolcu: küçük alt kart, son 2 dakikada nazik nabız + bip, tek ekranlık Radyo/Telsiz ve Bilgi sekmeleri
+- [ ] Yeni radyo ekranını ve 2 dakika nabzını gerçek yayında dene
+- [ ] Sabah verilen yoklama cevabı aynı günü mü saysın — kullanıcı cevabı bekleniyor (harici bildirim işlevi yalnızca ertesi günü kabul ediyor)
+- [ ] Yolcu alt kartını canlı yayın sırasında (süre, geçilen duraklar) gerçek cihazda dene
+- [ ] Şoför ekranı: Navigasyon (hız göstergesi haritada) · Yolcular & Duraklar · Telsiz & Yayın

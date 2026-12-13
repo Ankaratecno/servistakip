@@ -744,7 +744,7 @@ export default function MapView({
           variant="secondary"
           onClick={toggleCockpit}
           aria-pressed={cockpit}
-          className={`absolute bottom-3 right-3 z-[500] h-10 gap-2 rounded-full border border-border bg-card/95 px-3 shadow-lg backdrop-blur ${cockpit ? "text-primary" : "text-foreground"}`}
+          className={`absolute bottom-[calc(0.75rem_+_var(--map-bottom-inset,0px))] right-3 z-[500] h-10 gap-2 rounded-full border border-border bg-card/95 px-3 shadow-lg backdrop-blur ${cockpit ? "text-primary" : "text-foreground"}`}
           aria-label={cockpit ? "Sürücü gözünden çık" : "Sürücü gözü"}
           title={cockpit ? "Sürücü gözünden çık" : "Sürücü gözü"}
         >
@@ -757,7 +757,7 @@ export default function MapView({
           type="button"
           variant="secondary"
           onClick={() => followBus()}
-          className={`absolute bottom-3 left-3 z-[500] h-10 gap-2 rounded-full border border-border bg-card/95 px-3 shadow-lg backdrop-blur ${following ? "text-primary" : "text-foreground"}`}
+          className={`absolute bottom-[calc(0.75rem_+_var(--map-bottom-inset,0px))] left-3 z-[500] h-10 gap-2 rounded-full border border-border bg-card/95 px-3 shadow-lg backdrop-blur ${following ? "text-primary" : "text-foreground"}`}
           aria-label="Aracı haritada ortala"
           title="Aracı haritada ortala"
         >

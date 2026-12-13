@@ -4,8 +4,9 @@ import webpush from "npm:web-push@3.6.7";
 import { z } from "npm:zod@4";
 import {
   approachEligible,
+  attendanceTarget,
   departureBody,
-  nightlyAllowed,
+  reminderAllowed,
   tomorrowTurkey,
   turkeyDate,
 } from "./rules.ts";
@@ -37,12 +38,19 @@ const inputSchema = z.discriminatedUnion("action", [
     action: z.literal("attendance"),
     token: tokenSchema,
     status: z.enum(["coming", "skip"]),
-    rideDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    // Eski sayfalar tarih yollar; hangi servise sayılacağına sunucu karar verir.
+    rideDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
   }),
   z.object({ action: z.literal("disable"), token: tokenSchema }),
   z.object({ action: z.literal("authorize") }),
   z.object({ action: z.literal("attendance-list") }),
-  z.object({ action: z.literal("nightly") }),
+  z.object({
+    action: z.literal("nightly"),
+    period: z.enum(["morning", "evening"]).optional(),
+  }),
   z.object({
     action: z.literal("send"),
     kind: z.enum(["departure", "approach"]),
@@ -148,16 +156,19 @@ Deno.serve(async (request) => {
         if (result.error) throw result.error;
         return reply({ ok: true });
       }
-      if (!existing.active || data.rideDate !== tomorrowTurkey(now))
-        return reply({ error: "Yalnızca yarın sabah için cevap verebilirsiniz." }, 400);
-      const result = await db
-        .from("ride_attendance")
-        .upsert(
-          { subscription_id: existing.id, ride_date: data.rideDate, status: data.status },
-          { onConflict: "subscription_id,ride_date" },
-        );
+      if (!existing.active) return reply({ error: "Önce servis bildirimlerini açın." }, 404);
+      const target = attendanceTarget(now);
+      const result = await db.from("ride_attendance").upsert(
+        {
+          subscription_id: existing.id,
+          ride_date: target.rideDate,
+          period: target.period,
+          status: data.status,
+        },
+        { onConflict: "subscription_id,ride_date,period" },
+      );
       if (result.error) throw result.error;
-      return reply({ ok: true });
+      return reply({ ok: true, rideDate: target.rideDate, period: target.period });
     }
     if (data.action === "nightly") {
       const secret = Deno.env.get("PUSH_CRON_SECRET");
@@ -166,7 +177,7 @@ Deno.serve(async (request) => {
         (await hash(request.headers.get("x-cron-secret") ?? "")) !== (await hash(secret))
       )
         return reply({ error: "Yetkisiz zamanlayıcı." }, 401);
-      if (!nightlyAllowed(now)) return reply({ sent: 0 });
+      if (!reminderAllowed(now, data.period ?? "morning")) return reply({ sent: 0 });
     } else {
       const bearer = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
       const caller = createClient(
@@ -191,15 +202,23 @@ Deno.serve(async (request) => {
       if (data.action === "attendance-list") {
         const result = await db
           .from("ride_attendance")
-          .select("status,ride_date,push_subscriptions(stop_name)")
-          .in("ride_date", [turkeyDate(now), tomorrowTurkey(now)]);
+          .select("status,ride_date,period,push_subscriptions(stop_name,rider_name)")
+          .gte("ride_date", turkeyDate(now))
+          .order("ride_date")
+          .limit(500);
         if (result.error) throw result.error;
         // Kişisel abonelik anahtarları hiçbir zaman tarayıcıya dönmez.
         return reply({
-          attendance: result.data.map((r) => ({
-            status: r.status,
-            stop_name: `${r.ride_date} · ${(Array.isArray(r.push_subscriptions) ? r.push_subscriptions[0]?.stop_name : (r.push_subscriptions as { stop_name?: string } | null)?.stop_name) ?? "Durak seçilmedi"}`,
-          })),
+          attendance: result.data.map((r) => {
+            const sub = (
+              Array.isArray(r.push_subscriptions) ? r.push_subscriptions[0] : r.push_subscriptions
+            ) as { stop_name?: string | null; rider_name?: string | null } | null;
+            const who = sub?.rider_name?.trim();
+            return {
+              status: r.status,
+              stop_name: `${r.ride_date} ${r.period === "evening" ? "akşam" : "sabah"} · ${sub?.stop_name ?? "Durak seçilmedi"}${who ? ` · ${who}` : ""}`,
+            };
+          }),
         });
       }
     }
@@ -221,9 +240,12 @@ Deno.serve(async (request) => {
     if (!publicKey || !privateKey || !subject)
       return reply({ error: "VAPID gizli ayarları tamamlanmadı." }, 503);
     webpush.setVapidDetails(subject, publicKey, privateKey);
+    const evening = data.action === "nightly" && data.period === "evening";
     const eventKey =
       data.action === "nightly"
-        ? `night:${tomorrowTurkey(now)}`
+        ? evening
+          ? `evening:${turkeyDate(now)}`
+          : `night:${tomorrowTurkey(now)}`
         : `${turkeyDate(now)}:${data.tripId}:${data.kind}:${data.stopId}`;
     let sent = 0,
       failed = 0;
@@ -258,8 +280,10 @@ Deno.serve(async (request) => {
         const payload =
           data.action === "nightly"
             ? {
-                title: "Sabah serviste misiniz?",
-                body: "Yarın sabah için cevabınızı bildirimden siteyi açarak verin.",
+                title: evening ? "Akşam serviste misiniz?" : "Sabah serviste misiniz?",
+                body: evening
+                  ? "Bugün 18:00 servisi için cevabınızı bildirimden siteyi açarak verin."
+                  : "Yarın sabah için cevabınızı bildirimden siteyi açarak verin.",
                 url,
                 tag: eventKey,
               }

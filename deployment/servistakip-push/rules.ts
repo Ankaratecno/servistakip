@@ -10,9 +10,37 @@ export function turkeyDate(now: Date): string {
 export function tomorrowTurkey(now: Date): string {
   return turkeyDate(new Date(now.getTime() + 86400000));
 }
-export function nightlyAllowed(now: Date): boolean {
+export type RidePeriod = "morning" | "evening";
+/** Türkiye saatiyle saat ve haftanın günü (0 = pazar). */
+function turkeyClock(now: Date) {
   const local = new Date(now.getTime() + 3 * 3600000);
-  return local.getUTCHours() === 22 && ![5, 6].includes(local.getUTCDay());
+  return { hour: local.getUTCHours(), day: local.getUTCDay() };
+}
+/**
+ * Hatırlatma saatleri: sabah servisi için pazar–perşembe gecesi 22:00,
+ * akşam servisi için pazartesi–cuma 17:00.
+ */
+export function reminderAllowed(now: Date, period: RidePeriod): boolean {
+  const { hour, day } = turkeyClock(now);
+  return period === "evening"
+    ? hour === 17 && day >= 1 && day <= 5
+    : hour === 22 && ![5, 6].includes(day);
+}
+export function nightlyAllowed(now: Date): boolean {
+  return reminderAllowed(now, "morning");
+}
+/**
+ * Yoklama cevabı hangi servise sayılır: hafta içi öğlene kadar o sabahın,
+ * 12:00–19:00 arası o akşamın, sonrası ve hafta sonu sıradaki iş gününün sabah servisine.
+ */
+export function attendanceTarget(now: Date): { rideDate: string; period: RidePeriod } {
+  const { hour, day } = turkeyClock(now);
+  const weekday = day >= 1 && day <= 5;
+  if (weekday && hour < 12) return { rideDate: turkeyDate(now), period: "morning" };
+  if (weekday && hour < 19) return { rideDate: turkeyDate(now), period: "evening" };
+  // Cuma akşamı ve cumartesi pazartesiye, diğer günler ertesi sabaha gider.
+  const ahead = day === 5 ? 3 : day === 6 ? 2 : 1;
+  return { rideDate: turkeyDate(new Date(now.getTime() + ahead * 86400000)), period: "morning" };
 }
 export function approachEligible(seconds: number): boolean {
   return Number.isFinite(seconds) && seconds > 0 && seconds <= APPROACH_SECONDS;

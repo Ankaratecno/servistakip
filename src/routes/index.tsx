@@ -1,12 +1,14 @@
-import PassengerPush from "@/components/PassengerPush";
+import { usePassengerPush } from "@/components/PassengerPush";
+import PassengerInfo from "@/components/PassengerInfo";
+import PassengerRadio from "@/components/PassengerRadio";
+import PassengerSheet from "@/components/PassengerSheet";
 import { DEFAULT_VEHICLE, isVehicleId } from "@/lib/vehicles";
 import { usePassedStops, useTrimmedRoutePath } from "@/lib/passed-stops";
 import { readLastKnown, saveLastKnown, type LastKnownState } from "@/lib/pwa";
 
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { Bell, BusFront, Info, Map, Radio } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Info, Map, Radio } from "lucide-react";
 import Peer, { type DataConnection } from "peerjs";
 import {
   PEER_OPTIONS,
@@ -24,16 +26,9 @@ import {
 } from "@/lib/peer-config";
 import { ClientOnly } from "@/components/ClientOnly";
 import { DRIVER_PEER_ID, SERVICE_INFO } from "@/lib/service-config";
-import { stationBadge } from "@/lib/stations";
 import { getActiveStops, type Stop } from "@/lib/stops";
 import { getRoute, getRouteEta, formatEta, type RouteEtaResult } from "@/lib/routing";
-import {
-  blobToBase64,
-  onSpeaking,
-  pickRecorderMime,
-  speak,
-  type VoiceAlertPayload,
-} from "@/lib/voice-alert";
+import { onSpeaking, speak } from "@/lib/voice-alert";
 import { resumeSharedAudio } from "@/lib/audio-context";
 import { type StopAnnouncePayload } from "@/lib/announce";
 import {
@@ -42,18 +37,14 @@ import {
 } from "@/lib/passenger-stop-audio";
 import type { GuessBoardPayload, GuessBoardRow } from "@/lib/guess-game";
 import {
+  approachCue,
   ensureNotificationPermission,
+  gentleChime,
   ingestApproach,
   initialApproachState,
   isApproachAlertOn,
-  loadAlertHistory,
-  pushAlertHistory,
-  clearAlertHistory,
-  stageLabel,
-  notify,
   setApproachAlertOn,
   vibrate,
-  type AlertHistoryItem,
   type ApproachStage,
 } from "@/lib/approach-alert";
 import {
@@ -71,8 +62,6 @@ import type { MediaConnection } from "peerjs";
 import DataSheet from "@/components/DataSheet";
 import DriverInfoBadge from "@/components/DriverInfoBadge";
 import { MAX_SONG_BYTES, sendSong, type SongAckPayload } from "@/lib/song-request";
-import WeatherCard from "@/components/WeatherCard";
-import { RequestDisplay } from "@/components/DriverRadio";
 import PassengerTelsiz from "@/components/PassengerTelsiz";
 import { applyDelta } from "@/lib/journey-log";
 import type { DayLog, JourneyDeltaPayload, JourneyPayload } from "@/lib/journey-log";
@@ -328,11 +317,6 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
   useEffect(() => {
     setCockpitOn(driverCockpit);
   }, [driverCockpit]);
-  const stopStripRef = useRef<HTMLDivElement>(null);
-  const activeStopKey = activeStops.map((s) => s.id).join(",");
-  useEffect(() => {
-    stopStripRef.current?.scrollTo({ left: 0, behavior: "smooth" });
-  }, [activeStopKey]);
 
   useEffect(() => {
     setBaseStops(getActiveStops());
@@ -931,17 +915,13 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
 
   // --- 9. madde + D bölümü: ETA tabanlı "Servis Geliyor" uyarısı (5 dk / 2 dk / kapıda) ---
   const [alertOn, setAlertOn] = useState(true);
-  const [notifyReady, setNotifyReady] = useState(false);
   const [approachStage, setApproachStage] = useState<ApproachStage>("far");
   const approachRef = useRef(initialApproachState());
   const [etaLocal, setEtaLocal] = useState(false);
   const alertTrendRef = useRef(initialTrendState());
-  const [alertHistory, setAlertHistory] = useState<AlertHistoryItem[]>([]);
 
   useEffect(() => {
     setAlertOn(isApproachAlertOn());
-    setAlertHistory(loadAlertHistory());
-    if (typeof Notification !== "undefined") setNotifyReady(Notification.permission === "granted");
   }, []);
 
   // Durak değişince eşikler sıfırlanır
@@ -973,45 +953,41 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
     setApproachStage(ev.stage);
     if (!ev.changed || !alertOn) return;
 
-    const title =
-      ev.stage === "door"
-        ? "Servis durağa ulaştı!"
-        : ev.stage === "arriving"
-          ? "Servis geliyor!"
-          : "Servis yaklaşıyor";
-    const body =
-      ev.stage === "door"
-        ? `Servis ${selectedStop.name} durağına ulaştı.`
-        : ev.stage === "arriving"
-          ? `Servis ${selectedStop.name} durağına yaklaşık 2 dakika sonra ulaşacak.`
-          : `Servis ${selectedStop.name} durağına yaklaşık 5 dakika sonra ulaşacak.`;
-
-    if (ev.stage === "near") vibrate([300, 150, 300]);
-    else vibrate([600, 200, 600, 200, 600]);
-    void playPassengerStopAnnouncement(selectedStop.name, ev.stage, (playing) => {
-      duckRef.current = playing;
-      applyRadioVolume();
-    });
-    notify(title, body);
-    // #40: uyarı geçmişi
-    setAlertHistory((prev) =>
-      pushAlertHistory(prev, {
-        stage: ev.stage,
-        stopName: selectedStop.name,
-        text: body,
-        ts: Date.now(),
-      }),
+    // Uygulama açıkken nazik işaret: 2 dakikada tek bip + kısa titreşim; kart nabzı ayrıca çizilir.
+    const cue = approachCue(ev.stage);
+    if (cue.vibrateMs !== null) vibrate(cue.vibrateMs);
+    if (cue.chime) gentleChime();
+    const stopName = selectedStop.name;
+    const stage = ev.stage;
+    window.setTimeout(
+      () =>
+        void playPassengerStopAnnouncement(stopName, stage, (playing) => {
+          duckRef.current = playing;
+          applyRadioVolume();
+        }),
+      cue.chime ? 700 : 0,
     );
   }, [eta?.distanceM, eta?.durationS, selectedStop?.id, alertOn]);
 
   // --- Sekmeli yolcu paneli (kaydırmalı) ---
   const TABS = [
-    { id: "harita", label: "Harita", icon: Map },
-    { id: "takip", label: "Takip", icon: BusFront },
-    { id: "radyo", label: "Radyo", icon: Radio },
-    { id: "uyari", label: "Uyarı", icon: Bell },
-    { id: "bilgi", label: "Bilgi", icon: Info },
+    { id: "servis", label: "Servis", icon: Map },
+    { id: "radyo", label: "Telsiz & Radyo", icon: Radio },
+    { id: "bilgi", label: "Durak & Bilgi", icon: Info },
   ] as const;
+  // Bildirim kaydı ve yoklama: alt kart ile Bilgi sekmesi aynı durumu kullanır.
+  const push = usePassengerPush(selectedStop, riderName, status === "connected");
+  const [sheetPeek, setSheetPeek] = useState(0);
+  const onSheetPeek = useCallback((px: number) => setSheetPeek(px), []);
+  const routeStops = useMemo(() => stops.filter((stop) => stop.kind === "stop"), [stops]);
+  const sheetStopEta = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const [id, result] of Object.entries(allStopEtas)) {
+      const value = formatEta(result.durationS);
+      out[id] = value.minutes > 0 ? `${value.minutes} dk` : `${value.secs} sn`;
+    }
+    return out;
+  }, [allStopEtas]);
   const [tab, setTab] = useState(0);
   const touchRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -1038,426 +1014,28 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
   const radioLive = Boolean(radio?.playing);
   radioLiveRef.current = radioLive;
 
-  const takipTab = (
-    <div className="flex flex-col gap-4">
-      <StatusBadge
-        status={status}
-        retry={retryCount}
-        lastAttemptAt={lastAttemptAt}
-        nowTick={nowTick}
-        onRetry={retryNow}
-      />
-
-      <div className="panel p-5">
-        <div className="flex items-center justify-between mb-3 gap-2">
-          <div className="hud-label">Durağınız</div>
-          {/* YAPILACAKLAR3 #51: sürüş/güneş modu — dev tipografi */}
-          <button
-            onClick={() => {
-              const next = !driveMode;
-              setDriveMode(next);
-              try {
-                localStorage.setItem("acrob-drive-mode", next ? "1" : "0");
-              } catch {
-                /* ignore */
-              }
-            }}
-            aria-pressed={driveMode}
-            className={`text-[11px] font-bold uppercase tracking-wider px-3 py-1.5 rounded-md border transition ${
-              driveMode
-                ? "bg-primary text-primary-foreground border-primary"
-                : "border-border text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            {driveMode ? "🔆 Büyük Yazı Açık" : "🔆 Büyük Yazı"}
-          </button>
-        </div>
-        <select
-          value={selectedStopId ?? ""}
-          onChange={(e) => setSelectedStopId(e.target.value)}
-          className={`w-full bg-input border border-border rounded-md px-3 font-semibold focus:outline-none focus:ring-2 focus:ring-primary ${
-            driveMode ? "py-4 text-2xl" : "py-3 text-lg"
-          }`}
-        >
-          {stops
-            .filter((s) => s.kind === "stop")
-            .map((s, i) => (
-              <option key={s.id} value={s.id}>
-                {i + 1}. {s.name}
-              </option>
-            ))}
-        </select>
-      </div>
-
-      <PassengerPush stop={selectedStop} riderName={riderName} />
-
-      <div className="panel p-6 relative overflow-hidden">
-        <div className="hud-label mb-2">Tahmini Varış</div>
-        {status !== "connected" ? (
-          <div>
-            <div
-              className={`font-bold text-muted-foreground ${driveMode ? "text-4xl" : "text-3xl"}`}
-            >
-              {status === "waiting" || status === "idle"
-                ? "Şoför Yayında Değil"
-                : status === "offline"
-                  ? "Bağlantı Koptu"
-                  : "Bağlanıyor..."}
-            </div>
-            <p className="text-sm text-muted-foreground mt-2">
-              Şoför sistemi başlattığında otomatik bağlanılacak.
-            </p>
-            {/* #48: çevrimdışı / yayın yokken en azından son bilinen durum */}
-            {lastKnown && (
-              <p className="text-xs font-mono text-muted-foreground mt-3">
-                SON BİLİNEN KONUM: {lastKnown.lat.toFixed(5)}, {lastKnown.lng.toFixed(5)} ·{" "}
-                {Math.round(lastKnown.speedKmh)} KM/S ·{" "}
-                {new Date(lastKnown.ts).toLocaleTimeString("tr-TR")}
-              </p>
-            )}
-          </div>
-        ) : !etaText ? (
-          <div className="text-2xl text-muted-foreground">Hesaplanıyor...</div>
-        ) : (
-          <>
-            <div className="flex items-baseline gap-2 flex-wrap">
-              <span
-                className={`font-bold text-primary font-mono ${driveMode ? "text-8xl" : "text-5xl"}`}
-              >
-                {etaText.minutes}
-              </span>
-              <span className={driveMode ? "text-2xl" : "text-lg text-muted-foreground"}>
-                dakika
-              </span>
-              <span
-                className={`font-bold text-primary font-mono ml-2 ${driveMode ? "text-5xl" : "text-3xl"}`}
-              >
-                {etaText.secs}
-              </span>
-              <span className={driveMode ? "text-xl" : "text-lg text-muted-foreground"}>
-                saniye
-              </span>
-            </div>
-            <p className={`text-muted-foreground mt-3 ${driveMode ? "text-lg" : "text-sm"}`}>
-              sonra <span className="text-foreground font-semibold">{selectedStop?.name}</span>{" "}
-              durağınızda.
-            </p>
-            {eta && (
-              <p className="text-xs text-muted-foreground mt-2 font-mono">
-                MESAFE: {(eta.distanceM / 1000).toFixed(2)} KM
-              </p>
-            )}
-            {eta && eta.viaStops > 0 && (
-              <p className="text-xs text-muted-foreground mt-1 font-mono">
-                ÖNCE {eta.viaStops} DURAĞA UĞRAYACAK (+{Math.round(eta.dwellS / 60)} DK BEKLEME)
-              </p>
-            )}
-          </>
-        )}
-      </div>
-
-      {driver && status === "connected" && (
-        <div className="panel p-5">
-          <div className="hud-label mb-3 flex items-center justify-between gap-2">
-            <span>Canlı Telemetri</span>
-            <span className={dataStale ? "text-amber-400" : "text-muted-foreground"}>
-              {dataAgeSec <= 1 ? "şimdi güncellendi" : `${dataAgeSec} sn önce güncellendi`}
-            </span>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <div className="hud-label mb-1">Hız</div>
-              <div
-                className={`text-3xl font-mono font-bold text-primary ${dataStale ? "opacity-40" : ""}`}
-              >
-                {dataStale ? "—" : Math.round(driver.speedKmh)}
-                <span className="text-xs text-muted-foreground ml-1">km/s</span>
-              </div>
-            </div>
-            <div>
-              <div className="hud-label mb-1">Durum</div>
-              <div
-                className={`text-lg font-semibold text-foreground ${dataStale ? "opacity-60" : ""}`}
-              >
-                {dataStale
-                  ? "Veri bekleniyor"
-                  : driver.calibrating
-                    ? "Kalibre ediliyor…"
-                    : driver.speedKmh > 3
-                      ? "Hareket Halinde"
-                      : "Duruyor"}
-              </div>
-            </div>
-          </div>
-          {(driver.avgSpeedKmh !== undefined ||
-            driver.totalKm !== undefined ||
-            driver.maxSpeedKmh !== undefined) && (
-            <div className="grid grid-cols-3 gap-4 mt-4">
-              <div>
-                <div className="hud-label mb-1">Ortalama Hız</div>
-                <div className="text-xl font-mono font-bold">
-                  {Math.round(driver.avgSpeedKmh ?? 0)}
-                  <span className="text-xs text-muted-foreground ml-1">km/s</span>
-                </div>
-              </div>
-              <div>
-                <div className="hud-label mb-1">Zirve Hız</div>
-                <div className="text-xl font-mono font-bold">
-                  {Math.round(driver.maxSpeedKmh ?? 0)}
-                  <span className="text-xs text-muted-foreground ml-1">km/s</span>
-                </div>
-              </div>
-              <div>
-                <div className="hud-label mb-1">Toplam KM</div>
-                <div className="text-xl font-mono font-bold">
-                  {(driver.totalKm ?? 0).toFixed(1)}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-
   const radyoTab = (
-    <div className="flex flex-col gap-4">
-      <div className="panel p-5">
-        <div className="flex items-center justify-between mb-3">
-          <div className="hud-label">Servis Radyosu</div>
-          {radioLive ? (
-            <span className="flex items-center gap-2 text-[11px] font-mono font-bold text-live live-blink">
-              <span className="live-dot" />
-              CANLI
-            </span>
-          ) : (
-            <span className="text-[11px] font-mono text-muted-foreground">YAYIN YOK</span>
-          )}
-        </div>
-        <div className="rounded-md border border-border p-3">
-          <div className="hud-label mb-1">{SERVICE_INFO.plate}'te Şu An Çalıyor</div>
-          <div className="text-[11px] font-mono text-muted-foreground mb-1">
-            {stationBadge(radio?.station)}
-          </div>
-          <RequestDisplay title={radio?.title ?? null} rider={radio?.rider ?? null} />
-          {radioLive && (
-            <div className="text-[11px] font-mono font-bold text-live live-blink mt-1">YAYINDA</div>
-          )}
-          <div className="text-[11px] font-mono text-muted-foreground mt-1">
-            {radioStreamOk ? "SES AKIŞI BAĞLI" : radioLive ? "SES AKIŞI BEKLENİYOR…" : "—"}
-          </div>
-        </div>
-        {/* #25: iOS/Safari otomatik oynatma engeli — kalıcı ve belirgin çağrı */}
-        {radioLive && !radioTouched && (
-          <button
-            onClick={enableRadio}
-            className="mt-3 w-full py-4 rounded-md bg-primary text-primary-foreground font-bold tracking-wide animate-pulse"
-          >
-            🔊 Yayın var — sesi açmak için dokun
-          </button>
-        )}
-        {/* Sesi bir kez açtıktan sonra kontrol yolcuda: aç / kapat */}
-        {(radioTouched || !radioLive) && (
-          <button
-            onClick={() => (radioOn ? setRadioOn(false) : enableRadio())}
-            className={`mt-3 w-full py-3 rounded-md font-bold tracking-wide transition ${
-              radioOn
-                ? "bg-primary text-primary-foreground hover:bg-primary/90"
-                : "border border-border hover:bg-muted/50"
-            }`}
-          >
-            {radioOn ? "🔊 Sesi Kapat" : "🔈 Sesi Aç"}
-          </button>
-        )}
-        <div className="flex items-center gap-3 mt-3">
-          <span className="hud-label">Ses</span>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.01}
-            value={radioVolume}
-            onChange={(e) => setRadioVolume(Number(e.target.value))}
-            className="flex-1 accent-primary"
-            aria-label="Radyo ses seviyesi"
-          />
-          <span className="text-xs font-mono w-10 text-right">
-            {Math.round(radioVolume * 100)}%
-          </span>
-        </div>
-        <p className="text-xs text-muted-foreground mt-2">
-          Şoför müzik yayınına başladığında ses otomatik gelir; tarayıcı izni için bir kez "Radyoyu
-          Aç"a dokunman gerekebilir.
-        </p>
-      </div>
-
+    <PassengerRadio
+      radio={radio}
+      live={radioLive}
+      on={radioOn}
+      streamOk={radioStreamOk}
+      touched={radioTouched}
+      volume={radioVolume}
+      onToggle={() => (radioOn ? setRadioOn(false) : enableRadio())}
+      onVolume={setRadioVolume}
+      onSong={(file) => void sendSongFile(file)}
+      songPct={songPct}
+      songMsg={songMsg}
+    >
       <PassengerTelsiz
         peerRef={peerRef}
         connRef={connRef}
         connected={status === "connected"}
         label={riderName.trim() || (selectedStop ? `${selectedStop.name} yolcusu` : "Yolcu")}
+        radioOn={radioOn}
       />
-
-      <div className="panel p-5">
-        <div className="hud-label mb-3">Müzik İsteği Gönder</div>
-        <label className="block text-xs text-muted-foreground">
-          Adın (isteğe bağlı)
-          <input
-            type="text"
-            value={riderName}
-            maxLength={24}
-            onChange={(e) => setRiderName(e.target.value)}
-            placeholder={
-              selectedStop ? `Boş bırakırsan: ${selectedStop.name} yolcusu` : "Örn. Azra"
-            }
-            className="mt-1 w-full px-3 py-2 rounded-md bg-transparent border border-border text-foreground"
-          />
-        </label>
-        <label className="block mt-3">
-          <span className="sr-only">Göndermek istediğin müzik</span>
-          <input
-            type="file"
-            accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus"
-            onChange={(e) => {
-              void sendSongFile(e.target.files?.[0] ?? null);
-              e.target.value = "";
-            }}
-            className="w-full text-sm file:mr-3 file:px-4 file:py-2 file:rounded-md file:border-0 file:bg-primary file:text-primary-foreground file:font-semibold text-muted-foreground"
-          />
-        </label>
-        {songPct !== null && (
-          <div className="mt-3">
-            <div className="h-2 rounded bg-muted overflow-hidden">
-              <div className="h-full bg-primary transition-all" style={{ width: `${songPct}%` }} />
-            </div>
-            <div className="text-[11px] font-mono text-muted-foreground mt-1">
-              GÖNDERİLİYOR · %{songPct}
-            </div>
-          </div>
-        )}
-        {songMsg && <div className="mt-3 text-xs text-primary">{songMsg}</div>}
-        <p className="text-xs text-muted-foreground mt-2">
-          Telefonundaki şarkıyı seç; şoföre gidip sırası gelince anonsla tüm servise çalar. En fazla
-          12 MB.
-        </p>
-      </div>
-    </div>
-  );
-
-  const uyariTab = (
-    <div className="flex flex-col gap-4">
-      <DriverAlertPanel
-        connected={status === "connected"}
-        stop={selectedStop}
-        send={(p) => {
-          const c = connRef.current;
-          if (!c || !c.open) return false;
-          try {
-            c.send(p);
-            return true;
-          } catch {
-            return false;
-          }
-        }}
-      />
-
-      <div className="panel p-5">
-        <div className="flex items-center justify-between mb-2">
-          <div className="hud-label">Servis Geliyor Uyarısı</div>
-          <button
-            onClick={() => {
-              const next = !alertOn;
-              setAlertOn(next);
-              setApproachAlertOn(next);
-            }}
-            className={`text-xs font-bold px-3 py-1.5 rounded-md border transition ${
-              alertOn
-                ? "bg-primary text-primary-foreground border-transparent"
-                : "border-border text-muted-foreground hover:bg-muted/50"
-            }`}
-            aria-pressed={alertOn}
-          >
-            {alertOn ? "AÇIK" : "KAPALI"}
-          </button>
-        </div>
-        <div className="text-sm">
-          {approachStage === "door" ? (
-            <span className="text-primary font-bold">🚨 Servis kapıda — hemen çık!</span>
-          ) : approachStage === "arriving" ? (
-            <span className="text-primary font-bold">🚨 Servis geliyor — 2 dakika içinde!</span>
-          ) : approachStage === "near" ? (
-            <span className="font-semibold">📳 Servis yaklaşıyor — yaklaşık 5 dakika</span>
-          ) : (
-            <span className="text-muted-foreground">
-              5 dakika kala titreşim, 2 dakika kala alarm + bildirim, kapıda son uyarı.
-            </span>
-          )}
-        </div>
-        {eta && (
-          <div className="text-[11px] font-mono text-muted-foreground mt-1">
-            DURAĞA KALAN: {Math.round(eta.distanceM)} M · {formatEta(eta.durationS).text}
-            {etaLocal ? " (YEREL TAHMİN)" : ""}
-          </div>
-        )}
-        {!notifyReady && (
-          <button
-            onClick={() => void ensureNotificationPermission().then(setNotifyReady)}
-            className="mt-3 w-full py-2.5 rounded-md border border-border text-sm font-semibold hover:bg-muted/50 transition"
-          >
-            🔔 Bildirim İznini Ver
-          </button>
-        )}
-        <div className="mt-4">
-          <div className="flex items-center justify-between mb-2">
-            <div className="hud-label">Son Uyarılar</div>
-            {alertHistory.length > 0 && (
-              <button
-                onClick={() => setAlertHistory(clearAlertHistory())}
-                className="text-[11px] text-muted-foreground hover:text-primary"
-              >
-                temizle
-              </button>
-            )}
-          </div>
-          {alertHistory.length === 0 ? (
-            <div className="text-xs text-muted-foreground">
-              Henüz uyarı yok. Uyarılar burada saatiyle listelenir.
-            </div>
-          ) : (
-            <div className="flex flex-col gap-2 max-h-40 overflow-y-auto pr-1">
-              {alertHistory.map((h) => (
-                <div
-                  key={h.ts}
-                  className="flex items-center gap-2 px-3 py-2 rounded-md border border-border text-xs"
-                >
-                  <span className="font-bold">{stageLabel(h.stage)}</span>
-                  <span className="flex-1 truncate text-muted-foreground">{h.text}</span>
-                  <span className="font-mono text-[10px]">
-                    {new Date(h.ts).toLocaleTimeString("tr-TR")}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="panel p-5">
-        <div className="flex items-center justify-between mb-3">
-          <div className="hud-label">Yaklaşan Durak Anonsu</div>
-          <span className="text-[11px] font-mono text-muted-foreground">BİLGİ</span>
-        </div>
-        <div className="rounded-md border border-border p-3">
-          <div className="hud-label mb-1">Yaklaşan Durak</div>
-          <div className="font-bold truncate">{announce ? announce.stopName : "—"}</div>
-          {announce && (
-            <div className="text-[11px] font-mono text-muted-foreground mt-1">
-              {new Date(announce.ts).toLocaleTimeString("tr-TR")} · {announce.distanceM} M
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+    </PassengerRadio>
   );
 
   // Hava durumu konumu: canlı yayın → son bilinen konum → güzergâhın ilk durağı.
@@ -1469,24 +1047,49 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
       : baseStops[0]
         ? { lat: baseStops[0].lat, lng: baseStops[0].lng }
         : null;
-  const weatherSubtitle = driver
-    ? "Servisin bulunduğu noktanın anlık havası · Open-Meteo (ücretsiz)"
-    : lastKnown
-      ? "Şoför yayında değil · son bilinen servis konumuna göre · Open-Meteo"
-      : "Şoför yayında değil · güzergâhın başlangıç noktasına göre · Open-Meteo";
-
   const foggy = useFog(weatherPos);
 
   const bilgiTab = (
-    <div>
-      <WeatherCard position={weatherPos} subtitle={weatherSubtitle} />
-    </div>
+    <PassengerInfo
+      status={status}
+      onRetry={retryNow}
+      weatherPosition={weatherPos}
+      stops={routeStops}
+      selectedStopId={selectedStopId}
+      onSelectStop={setSelectedStopId}
+      riderName={riderName}
+      onRiderName={(name) => {
+        setRiderName(name);
+        try {
+          localStorage.setItem("acrob-rider-name", name.trim());
+        } catch {
+          /* ignore */
+        }
+      }}
+      big={driveMode}
+      onBig={(next) => {
+        setDriveMode(next);
+        try {
+          localStorage.setItem("acrob-drive-mode", next ? "1" : "0");
+        } catch {
+          /* ignore */
+        }
+      }}
+      alertOn={alertOn}
+      onAlertOn={(next) => {
+        setAlertOn(next);
+        setApproachAlertOn(next);
+      }}
+    />
   );
 
   const haritaTab = (
     <div className="relative h-[calc(100dvh-4rem-env(safe-area-inset-bottom))] min-h-[32rem] overflow-hidden bg-background">
       <div
-        className={`absolute inset-x-0 top-0 overflow-hidden ${cockpitOn ? "bottom-0" : "bottom-[9.5rem]"}`}
+        className="absolute inset-0 overflow-hidden"
+        style={
+          { "--map-bottom-inset": cockpitOn ? "0px" : `${sheetPeek}px` } as React.CSSProperties
+        }
       >
         <ClientOnly fallback={null}>
           <Suspense fallback={null}>
@@ -1524,70 +1127,28 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
         </span>
       </div>
       {!cockpitOn && <DriverInfoBadge />}
-      <div
-        className={`absolute inset-x-0 bottom-0 z-[510] h-[9.5rem] bg-card/98 ${cockpitOn ? "hidden" : ""} pt-3 shadow-[0_-12px_30px_oklch(0_0_0/0.25)]`}
-      >
-        <div className="mb-2 flex items-center justify-between px-4 text-[10px] font-mono text-muted-foreground">
-          <span>
-            {stops
-              .filter((stop) => stop.kind === "stop")
-              .findIndex((stop) => stop.id === selectedStopId) + 1 || 1}{" "}
-            / {stops.filter((stop) => stop.kind === "stop").length}
-          </span>
-          <span className={status === "connected" && busPos ? "text-live" : ""}>
-            {status === "connected" && busPos ? "CANLI" : "KONUM BEKLENİYOR"}
-          </span>
-        </div>
-        <div
-          ref={stopStripRef}
-          className="flex touch-pan-x snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain px-4 pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          onTouchStart={(event) => event.stopPropagation()}
-          onTouchEnd={(event) => event.stopPropagation()}
-        >
-          {activeStops
-            .filter((stop) => stop.kind === "stop")
-            .map((stop) => {
-              const index = stops
-                .filter((item) => item.kind === "stop")
-                .findIndex((item) => item.id === stop.id);
-              const stopEtaResult = allStopEtas[stop.id];
-              const stopEtaText = stopEtaResult ? formatEta(stopEtaResult.durationS) : null;
-              const selected = stop.id === selectedStopId;
-              return (
-                <Button
-                  key={stop.id}
-                  type="button"
-                  variant="ghost"
-                  onClick={() => setSelectedStopId(stop.id)}
-                  className={`h-[5.5rem] w-[78vw] max-w-[19rem] shrink-0 snap-center items-stretch justify-start rounded-lg px-4 py-3 text-left shadow-sm transition ${
-                    selected
-                      ? "border border-primary bg-card/90 ring-1 ring-primary/40 hover:bg-card/90 hover:text-foreground active:bg-card/90"
-                      : "border border-border bg-secondary/70 hover:bg-card/60 hover:text-foreground active:bg-card/70"
-                  }`}
-                >
-                  <span
-                    className={`mt-1 h-12 w-1 shrink-0 rounded-full ${selected ? "bg-primary" : "bg-muted"}`}
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-bold">
-                      {index + 1}. {stop.name}
-                    </span>
-                    <span className="mt-1 block text-lg font-black text-primary">
-                      {stopEtaText ? `${stopEtaText.minutes} dk ${stopEtaText.secs} sn` : "—"}
-                    </span>
-                    <span className="block text-[10px] text-muted-foreground">
-                      Tahmini varış süresi
-                    </span>
-                  </span>
-                </Button>
-              );
-            })}
-        </div>
-      </div>
+      {!cockpitOn && (
+        <PassengerSheet
+          stops={routeStops}
+          passedIds={passedIds}
+          selectedStopId={selectedStopId}
+          onSelectStop={setSelectedStopId}
+          eta={etaText}
+          stopEtaText={sheetStopEta}
+          live={status === "connected" && busPos !== null}
+          connecting={status === "connecting"}
+          big={driveMode}
+          push={push}
+          urgent={
+            status === "connected" && busPos !== null && alertOn && approachCue(approachStage).pulse
+          }
+          onPeekHeight={onSheetPeek}
+        />
+      )}
     </div>
   );
 
-  const panes = [haritaTab, takipTab, radyoTab, uyariTab, bilgiTab];
+  const panes = [haritaTab, radyoTab, bilgiTab];
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -1623,7 +1184,7 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
             <button
               onClick={() => {
                 enableRadio();
-                void ensureNotificationPermission().then(setNotifyReady);
+                void ensureNotificationPermission();
                 try {
                   localStorage.setItem("acrob-onboarded", "1");
                 } catch {
@@ -1653,29 +1214,20 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
       )}
 
       <main
-        className={`flex-1 w-full max-w-3xl mx-auto ${tab === 0 ? "overflow-hidden p-0" : "p-4 pb-28"}`}
+        className="flex-1 w-full max-w-3xl mx-auto overflow-hidden p-0"
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
       >
-        <div className={`items-center justify-between mb-3 ${tab === 0 ? "hidden" : "flex"}`}>
-          <div className="hud-label">{TABS[tab]!.label}</div>
-          <div className="flex items-center gap-1.5">
-            {TABS.map((t, i) => (
-              <span
-                key={t.id}
-                className={`h-1.5 rounded-full transition-all ${
-                  i === tab ? "w-5 bg-primary" : "w-1.5 bg-border"
-                }`}
-              />
-            ))}
-          </div>
-        </div>
         {/* Tüm sekmeler DOM'da kalır: sekme değişince harita ve radyo sıfırlanmaz. */}
         {panes.map((pane, i) => (
           <div
             key={TABS[i]!.id}
             className={
-              i === tab ? "animate-in fade-in slide-in-from-right-4 duration-200" : "hidden"
+              i === tab
+                ? i === 0
+                  ? "animate-in fade-in duration-200"
+                  : "h-[calc(100dvh-4rem-env(safe-area-inset-bottom))] animate-in fade-in slide-in-from-right-4 duration-200"
+                : "hidden"
             }
           >
             {pane}
@@ -1684,7 +1236,7 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
       </main>
 
       <nav className="fixed bottom-0 inset-x-0 z-40 border-t border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80">
-        <div className="max-w-3xl mx-auto grid grid-cols-5">
+        <div className="max-w-3xl mx-auto grid grid-cols-3">
           {TABS.map((t, i) => {
             const active = i === tab;
             const Icon = t.icon;
@@ -1712,111 +1264,6 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
   );
 }
 
-function DriverAlertPanel({
-  connected,
-  stop,
-  send,
-}: {
-  connected: boolean;
-  stop: Stop | null;
-  send: (p: VoiceAlertPayload) => boolean;
-}) {
-  const [recording, setRecording] = useState(false);
-  const [info, setInfo] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const recRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-
-  const sendAbsent = () => {
-    const ok = send({
-      type: "alert",
-      kind: "absent",
-      text: `${stop?.name ?? "Durak"} durağındaki yolcu bugün gelmiyor.`,
-      stopId: stop?.id ?? null,
-      stopName: stop?.name ?? null,
-      ts: Date.now(),
-    });
-    setErr(ok ? null : "Şoföre ulaşılamadı, servis çevrimdışı.");
-    setInfo(ok ? "Şoföre 'ben yokum' uyarısı gönderildi." : null);
-  };
-
-  const startRec = async () => {
-    setErr(null);
-    setInfo(null);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mime = pickRecorderMime();
-      const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-      chunksRef.current = [];
-      rec.ondataavailable = (e) => {
-        if (e.data.size > 0) chunksRef.current.push(e.data);
-      };
-      rec.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunksRef.current, { type: mime || "audio/webm" });
-        const audio = await blobToBase64(blob);
-        const ok = send({
-          type: "alert",
-          kind: "voice",
-          audio,
-          mime: mime || "audio/webm",
-          text: `${stop?.name ?? "Durak"} durağından sesli mesaj`,
-          stopId: stop?.id ?? null,
-          stopName: stop?.name ?? null,
-          ts: Date.now(),
-        });
-        setErr(ok ? null : "Şoföre ulaşılamadı, servis çevrimdışı.");
-        setInfo(ok ? "Sesli uyarı şoföre gönderildi." : null);
-      };
-      rec.start();
-      recRef.current = rec;
-      setRecording(true);
-    } catch {
-      setErr("Mikrofon izni verilmedi.");
-    }
-  };
-
-  const stopRec = () => {
-    recRef.current?.stop();
-    recRef.current = null;
-    setRecording(false);
-  };
-
-  return (
-    <div className="panel p-5">
-      <div className="hud-label mb-2">Şoföre Uyarı</div>
-      <p className="text-xs text-muted-foreground mb-3">
-        Mikrofona konuşarak şoföre erken uyarı gönder. Örn: "Ben bugün yokum, durağa uğrama."
-      </p>
-      <button
-        onClick={recording ? stopRec : startRec}
-        disabled={!connected}
-        className={`w-full py-3 rounded-md font-bold tracking-wide transition disabled:opacity-40 disabled:cursor-not-allowed ${
-          recording
-            ? "bg-destructive text-destructive-foreground animate-pulse"
-            : "bg-primary text-primary-foreground hover:bg-primary/90"
-        }`}
-      >
-        {recording ? "⏹ KAYDI BİTİR VE GÖNDER" : "🎙 SESLİ UYARI GÖNDER"}
-      </button>
-      <button
-        onClick={sendAbsent}
-        disabled={!connected}
-        className="mt-2 w-full py-2.5 rounded-md border border-border text-sm font-semibold hover:bg-muted/50 disabled:opacity-40 disabled:cursor-not-allowed"
-      >
-        🙅 Bugün Yokum (hızlı uyarı)
-      </button>
-      {!connected && (
-        <div className="mt-3 text-xs text-muted-foreground">
-          Servis çevrimdışı; şoför yayına başlayınca gönderebilirsiniz.
-        </div>
-      )}
-      {info && <div className="mt-3 text-xs text-primary">{info}</div>}
-      {err && <div className="mt-3 text-xs text-red-400">{err}</div>}
-    </div>
-  );
-}
-
 function Header({ right }: { right?: React.ReactNode }) {
   return (
     <header className="border-b border-border bg-card/50 backdrop-blur">
@@ -1833,56 +1280,5 @@ function Header({ right }: { right?: React.ReactNode }) {
         {right}
       </div>
     </header>
-  );
-}
-
-function StatusBadge({
-  status,
-  retry = 0,
-  lastAttemptAt = 0,
-  nowTick = 0,
-  onRetry,
-}: {
-  status: LiveStatus;
-  retry?: number;
-  lastAttemptAt?: number;
-  nowTick?: number;
-  onRetry?: () => void;
-}) {
-  const map: Record<LiveStatus, { text: string; color: string; dot: string }> = {
-    idle: { text: "Bekliyor", color: "bg-muted", dot: "bg-muted-foreground" },
-    connecting: { text: "Bağlanıyor", color: "bg-secondary", dot: "bg-yellow-500 animate-pulse" },
-    connected: { text: "Canlı", color: "bg-primary/20", dot: "bg-primary animate-pulse" },
-    waiting: { text: "Şoför Yayında Değil", color: "bg-muted", dot: "bg-muted-foreground" },
-    offline: { text: "Bağlantı Koptu", color: "bg-muted", dot: "bg-red-500" },
-  };
-  const s = map[status];
-  // #54: "yayında değil" ile "bağlanılıyor" ayrımı + son deneme bilgisi
-  const agoSec =
-    lastAttemptAt && nowTick ? Math.max(0, Math.round((nowTick - lastAttemptAt) / 1000)) : null;
-  const showRetry = Boolean(onRetry) && status !== "connected";
-  return (
-    <div className={`panel px-4 py-3 flex items-center gap-3 ${s.color}`}>
-      <div className={`w-2.5 h-2.5 rounded-full ${s.dot}`} />
-      <div className="flex flex-col leading-tight flex-1 min-w-0">
-        <span className="text-sm font-semibold uppercase tracking-wider">
-          {s.text}
-          {status !== "connected" && retry > 0 ? ` · ${retry}. deneme` : ""}
-        </span>
-        <span className="text-[11px] font-mono text-muted-foreground truncate">
-          {status !== "connected" && agoSec !== null ? `son deneme: ${agoSec} sn önce · ` : ""}
-          {SERVICE_INFO.plate} · {SERVICE_INFO.driverName}
-        </span>
-      </div>
-      {showRetry ? (
-        <button
-          type="button"
-          onClick={onRetry}
-          className="shrink-0 text-xs font-semibold uppercase tracking-wider px-3 py-2 rounded-md bg-secondary hover:bg-secondary/80 border border-border"
-        >
-          Tekrar dene
-        </button>
-      ) : null}
-    </div>
   );
 }

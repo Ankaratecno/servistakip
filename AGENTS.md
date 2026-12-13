@@ -22,7 +22,7 @@ use the editor.
 - **AI gateway.** Keep model calls on Lovable's gateway, and keep
   `LOVABLE_API_KEY` out of browser code.
 - **Connectors.** Lovable provides native connectors. `list_connectors` shows
-  which are enabled; `add_connector` only returns the dashboard link. When a
+  which are enabled; `get_connector_setup_url` only returns the dashboard link. When a
   connector is enabled, calls go through the connector gateway and need
   `LOVABLE_API_KEY`. When Lovable does not provide one, users can bring their
   own key and store it in Secrets.
@@ -51,3 +51,7 @@ use the editor.
 
 - Departure pushes are keyed by trip and stop and wait for a valid stop ETA; approach is a separate event. Why: each passenger must receive their own initial arrival estimate without duplicate updates.
 - Driver screen sign-in is the external Supabase email/password account checked by the push function's `authorize` action (`src/lib/driver-auth.ts`), with the session kept in localStorage and refreshed; no password in source. Why: the repo is public and the driver should not log in every day.
+- The passenger map tab shows one floating bottom card (`src/components/PassengerSheet.tsx`); it reports its closed height and the map wrapper passes it down as the `--map-bottom-inset` CSS variable that MapView's bottom buttons and MapLibre's bottom controls read. Why: the map is full height, so anything pinned to its bottom edge would hide behind the card.
+- Push enrolment and attendance state comes from one `usePassengerPush` call in the passenger page and is shown only in the bottom card; the enrolled stop id is remembered in localStorage and re-registered when the stop changes. Why: duplicate panels showed different answers, and there is no separate "renew" button.
+- In-app approach feedback is decided by `approachCue` in `src/lib/approach-alert.ts` (tested): nothing at the near stage, one soft chime plus short vibration and a card pulse at arriving; no local `Notification` from the page. Why: Web Push already notifies, and the loud in-app alarm annoyed passengers.
+- Passenger radio/telsiz (`PassengerRadio.tsx`, `PassengerTelsiz.tsx`) and info (`PassengerInfo.tsx`) tabs are single full-height screens without page scroll, titles or stacked `.panel` cards; controls inside them stop touch propagation so tab swipes don't fire. Why: the user wants one glanceable screen per tab.

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Mic } from "lucide-react";
 import type Peer from "peerjs";
 import type { DataConnection, MediaConnection } from "peerjs";
 import { sharedAudioContext } from "@/lib/audio-context";
@@ -10,11 +11,14 @@ export default function PassengerTelsiz({
   connRef,
   connected,
   label,
+  radioOn,
 }: {
   peerRef: React.MutableRefObject<Peer | null>;
   connRef: React.MutableRefObject<DataConnection | null>;
   connected: boolean;
   label: string;
+  /** Şoförün cevabı radyo sesinden gelir; kapalıysa yolcuya hatırlatılır. */
+  radioOn: boolean;
 }) {
   const [state, setState] = useState<"idle" | "opening" | "talking">("idle");
   const [message, setMessage] = useState<string | null>(null);
@@ -128,59 +132,90 @@ export default function PassengerTelsiz({
     }
   };
 
+  const talking = state === "talking";
+  const statusText = !connected
+    ? "Şoför bağlı değil"
+    : talking
+      ? "Şoför sizi dinliyor"
+      : state === "opening"
+        ? "Hat açılıyor…"
+        : "Hat hazır";
+
   return (
-    <div className="panel p-5">
-      <div className="hud-label mb-3">Telsiz · Şoföre Seslen</div>
-      <div role="status" className="text-xs font-mono mb-3 text-muted-foreground">
-        {!connected
-          ? "ŞOFÖR BAĞLI DEĞİL"
-          : state === "talking"
-            ? "TX · ŞOFÖRE CANLI SES"
-            : state === "opening"
-              ? "HAT AÇILIYOR…"
-              : "HAT HAZIR"}
-      </div>
-      <button
-        type="button"
-        disabled={!connected}
-        aria-pressed={state === "talking"}
-        className={`w-full select-none rounded-md py-4 font-bold disabled:opacity-50 ${state === "talking" ? "bg-destructive text-destructive-foreground" : "bg-primary text-primary-foreground"}`}
-        style={{ touchAction: "none" }}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          e.preventDefault();
-          e.currentTarget.setPointerCapture(e.pointerId);
-          void start();
-        }}
-        onPointerUp={stop}
-        onPointerCancel={stop}
-        onLostPointerCapture={stop}
-        onKeyDown={(e) => {
-          if ((e.key === " " || e.key === "Enter") && !e.repeat) {
-            e.preventDefault();
-            void start();
-          }
-        }}
-        onKeyUp={(e) => {
-          if (e.key === " " || e.key === "Enter") {
-            e.preventDefault();
-            stop();
-          }
-        }}
-        onBlur={stop}
+    <div className="flex flex-col items-center px-5 pb-4 pt-3 text-center">
+      <div
+        role="status"
+        className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground"
       >
-        {state === "talking" ? "🎙 KONUŞ · ŞOFÖR DİNLİYOR" : "🎙 BASILI TUT · ŞOFÖRE SESLEN"}
-      </button>
-      <p className="text-xs text-muted-foreground mt-3">
-        Sesin canlı olarak yalnızca şoföre gider, kaydedilmez. Bırakınca “dı-lı-lı” ve kapanış
-        hışırtısı duyulur. Tek konuşma en fazla 30 saniye.
+        <span
+          className={`h-2 w-2 rounded-full ${
+            !connected ? "bg-muted-foreground/50" : talking ? "bg-live" : "bg-primary"
+          }`}
+        />
+        Telsiz · {statusText}
+      </div>
+
+      <div className="relative mt-3 flex h-28 w-28 items-center justify-center">
+        {talking && (
+          <>
+            <span className="ptt-ring absolute inset-0 rounded-full border-2 border-live" />
+            <span
+              className="ptt-ring absolute inset-0 rounded-full border-2 border-live"
+              style={{ animationDelay: "0.75s" }}
+            />
+          </>
+        )}
+        <button
+          type="button"
+          disabled={!connected}
+          aria-pressed={talking}
+          aria-label="Basılı tut, şoföre seslen"
+          className={`relative flex h-24 w-24 select-none items-center justify-center rounded-full border-4 shadow-[0_10px_30px_oklch(0_0_0/0.5)] transition-transform duration-100 disabled:opacity-40 ${
+            talking
+              ? "scale-95 border-live/40 bg-live text-live-foreground"
+              : "border-primary/30 bg-primary text-primary-foreground active:scale-95"
+          }`}
+          style={{ touchAction: "none" }}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            void start();
+          }}
+          onPointerUp={stop}
+          onPointerCancel={stop}
+          onLostPointerCapture={stop}
+          onContextMenu={(e) => e.preventDefault()}
+          onKeyDown={(e) => {
+            if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+              e.preventDefault();
+              void start();
+            }
+          }}
+          onKeyUp={(e) => {
+            if (e.key === " " || e.key === "Enter") {
+              e.preventDefault();
+              stop();
+            }
+          }}
+          onBlur={stop}
+        >
+          <Mic className="h-9 w-9" strokeWidth={2.2} aria-hidden="true" />
+        </button>
+      </div>
+
+      <p className="mt-2 text-sm font-semibold">
+        {talking ? "Konuşun, bırakınca kapanır" : "Basılı tut, şoföre seslen"}
       </p>
-      <p className="text-xs text-muted-foreground mt-2">
-        Şoförün cevabını duymak için radyonun sesini aç.
-      </p>
-      {message && (
-        <p role="alert" className="text-xs text-destructive mt-2">
+      {message ? (
+        <p role="alert" className="mt-0.5 text-xs text-destructive">
           {message}
+        </p>
+      ) : (
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          {radioOn
+            ? "Sesiniz yalnızca şoföre gider · en fazla 30 saniye"
+            : "Şoförün cevabını duymak için yukarıdan sesi açın"}
         </p>
       )}
     </div>

@@ -49,7 +49,7 @@ function playAbsentAlert() {
 import type { RadioStatePayload } from "@/lib/radio";
 import type { RadioAckPayload, RadioRequestPayload } from "@/lib/radio";
 import { ingestSongPacket } from "@/lib/song-request";
-import { groupRiders, type PresencePayload, type Rider } from "@/lib/riders";
+import { groupRiders, upsertRider, type PresencePayload, type Rider } from "@/lib/riders";
 import {
   mergeBoard,
   type GuessBoardPayload,
@@ -984,10 +984,7 @@ function DriverApp({
         if ((data as PresencePayload)?.type === "presence") {
           const pr = data as PresencePayload;
           lastPongRef.current.set(conn.peer, Date.now());
-          setRiders((prev) => [
-            ...prev.filter((r) => r.peerId !== conn.peer),
-            { peerId: conn.peer, stopId: pr.stopId, stopName: pr.stopName, ts: Date.now() },
-          ]);
+          setRiders((prev) => upsertRider(prev, conn.peer, pr, Date.now()));
           return;
         }
         // #27: yolcu radyo sesini alıyor mu?

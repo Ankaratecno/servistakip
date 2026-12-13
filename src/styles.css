@@ -205,6 +205,12 @@
   color: var(--color-muted-foreground);
 }
 
+/* Harita alt kartı açıkken MapLibre alt köşe bilgileri kartın üstünde kalır */
+.maplibregl-ctrl-bottom-left,
+.maplibregl-ctrl-bottom-right {
+  bottom: var(--map-bottom-inset, 0px);
+}
+
 /* MapLibre karanlık tema uyumu */
 .maplibregl-map {
   font-family: var(--font-display);
@@ -800,3 +806,67 @@
 @keyframes cockpit-arrow { 50% { opacity: 0.15; } }
 
 
+
+/* Yolcu alt kartı: servis 2 dakika içindeyken kenarda yumuşak amber nabız */
+@keyframes sheet-urgent {
+  0%,
+  100% {
+    box-shadow:
+      0 8px 30px oklch(0 0 0 / 0.45),
+      0 0 0 1px var(--primary);
+  }
+  50% {
+    box-shadow:
+      0 8px 30px oklch(0 0 0 / 0.45),
+      0 0 0 6px oklch(0.82 0.17 78 / 0.3);
+  }
+}
+
+@utility sheet-urgent {
+  border-color: var(--primary);
+  animation: sheet-urgent 1.8s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--primary);
+  }
+}
+
+/* Radyo ekranı: yayın sürerken oynayan ses çubukları */
+@keyframes eq-bar {
+  0%,
+  100% {
+    transform: scaleY(0.2);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@utility eq-bar {
+  transform-origin: bottom;
+  animation: eq-bar 0.9s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    transform: scaleY(0.6);
+  }
+}
+
+/* Telsiz düğmesi: konuşurken yayılan halkalar */
+@keyframes ptt-ring {
+  from {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  to {
+    transform: scale(1.85);
+    opacity: 0;
+  }
+}
+
+@utility ptt-ring {
+  animation: ptt-ring 1.5s ease-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    opacity: 0.25;
+  }
+}

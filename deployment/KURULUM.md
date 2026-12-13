@@ -59,7 +59,7 @@ Liveblog henüz kurulmadığı için HTTPS, JavaScript MIME türü, `sw.js` eri�
 
 ## 7. Gerçek telefon testi
 
-1. Her yayın adresinde Takip sekmesinden durağınızı seçin ve “Servis Bildirimlerini Aç / Yenile” düğmesine basın.
+1. Her yayın adresinde Servis sekmesindeki alt kartta durağınızı seçin ve zil düğmesine basın.
 2. Durak değiştirince kaydı aynı düğmeyle yenileyin.
 3. iPhone/iPad'de Web Push için iOS/iPadOS 16.4 veya sonrası ve ana ekrana eklenmiş web uygulamasından kullanım gerekir; tarayıcı/donanım desteği kontrol edilmelidir.
 4. Bildirim hesabıyla giriş yapıp yayını başlatın; telefonu kilitliyken hareket bildirimini kontrol edin.

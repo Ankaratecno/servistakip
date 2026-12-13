@@ -11,7 +11,8 @@ interface Props {
 const REFRESH_MS = 10 * 60 * 1000; // 10 dk
 const MOVE_THRESHOLD = 0.02; // ~2 km değişince yeniden sorgula
 
-export default function WeatherCard({ position, subtitle }: Props) {
+/** Verilen konumun anlık havası; konum değişince ve 10 dakikada bir tazelenir. */
+export function useWeatherNow(position: { lat: number; lng: number } | null) {
   const [weather, setWeather] = useState<WeatherNow | null>(null);
   const [loading, setLoading] = useState(false);
   const lastRef = useRef<{ lat: number; lng: number; ts: number } | null>(null);
@@ -55,6 +56,11 @@ export default function WeatherCard({ position, subtitle }: Props) {
     return () => window.clearInterval(id);
   }, []);
 
+  return { weather, loading };
+}
+
+export default function WeatherCard({ position, subtitle }: Props) {
+  const { weather, loading } = useWeatherNow(position);
   const desc = weather ? describeCode(weather.code, weather.isDay) : null;
   const hint = weather ? driveHint(weather) : null;
 

@@ -41,4 +41,12 @@
 - [ ] Yeni radyo ekranını ve 2 dakika nabzını gerçek yayında dene
 - [ ] Sabah verilen yoklama cevabı aynı günü mü saysın — kullanıcı cevabı bekleniyor (harici bildirim işlevi yalnızca ertesi günü kabul ediyor)
 - [ ] Yolcu alt kartını canlı yayın sırasında (süre, geçilen duraklar) gerçek cihazda dene
-- [ ] Şoför ekranı: Navigasyon (hız göstergesi haritada) · Yolcular & Duraklar · Telsiz & Yayın
+- [x] Şoför ekranı: Servis · Telsiz & Radyo · Durak & Bilgi; uyarılar ve sürüş özeti bilgi sekmesinde
+
+## Küçük ekranlar ve ortak şoför düzeni
+- [x] Yolcu ekranını dinamik yükseklikte kaymasız yap ve kısa ekranlara uyarla
+- [x] Şoför ekranını Servis · Telsiz & Radyo · Durak & Bilgi düzenine geçir
+- [x] Şoför haritasına ortak ölçülü alt kart, radyoya ortak görünüm ekle
+- [x] Ahize ve Play/Pause telsiz sinyallerini beraber destekle, emniyet kurallarını test et
+- [x] Küçük ekranlarda yolcu/şoför sekmelerini tarayıcıda kontrol et
+- [ ] Araçta gerçek Bluetooth tuşlarını dene — kullanıcının telefonu ve teybi gerekiyor

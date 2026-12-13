@@ -142,7 +142,7 @@ export default function PassengerTelsiz({
         : "Hat hazır";
 
   return (
-    <div className="flex flex-col items-center px-5 pb-4 pt-3 text-center">
+    <div className="telsiz-body flex flex-col items-center px-5 pb-4 pt-3 text-center">
       <div
         role="status"
         className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground"
@@ -155,7 +155,7 @@ export default function PassengerTelsiz({
         Telsiz · {statusText}
       </div>
 
-      <div className="relative mt-3 flex h-28 w-28 items-center justify-center">
+      <div className="telsiz-ring relative mt-3 flex h-28 w-28 items-center justify-center">
         {talking && (
           <>
             <span className="ptt-ring absolute inset-0 rounded-full border-2 border-live" />
@@ -170,7 +170,7 @@ export default function PassengerTelsiz({
           disabled={!connected}
           aria-pressed={talking}
           aria-label="Basılı tut, şoföre seslen"
-          className={`relative flex h-24 w-24 select-none items-center justify-center rounded-full border-4 shadow-[0_10px_30px_oklch(0_0_0/0.5)] transition-transform duration-100 disabled:opacity-40 ${
+          className={`telsiz-button relative flex h-24 w-24 select-none items-center justify-center rounded-full border-4 shadow-[0_10px_30px_oklch(0_0_0/0.5)] transition-transform duration-100 disabled:opacity-40 ${
             talking
               ? "scale-95 border-live/40 bg-live text-live-foreground"
               : "border-primary/30 bg-primary text-primary-foreground active:scale-95"

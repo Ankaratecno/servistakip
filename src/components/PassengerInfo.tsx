@@ -49,7 +49,7 @@ export default function PassengerInfo({
   const connected = status === "connected";
 
   return (
-    <div className="flex h-full flex-col overflow-y-auto bg-background px-5 pb-4 pt-[max(1.25rem,env(safe-area-inset-top))]">
+    <div className="info-screen flex h-full min-h-0 flex-col overflow-y-auto overscroll-contain bg-background px-5 pb-4 pt-[max(1.25rem,env(safe-area-inset-top))]">
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
         <div
           role="status"

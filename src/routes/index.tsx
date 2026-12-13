@@ -1084,7 +1084,7 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
   );
 
   const haritaTab = (
-    <div className="relative h-[calc(100dvh-4rem-env(safe-area-inset-bottom))] min-h-[32rem] overflow-hidden bg-background">
+    <div className="relative h-full min-h-0 overflow-hidden bg-background">
       <div
         className="absolute inset-0 overflow-hidden"
         style={
@@ -1151,7 +1151,7 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
   const panes = [haritaTab, radyoTab, bilgiTab];
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="mobile-app-shell">
       {/* Sekme değiştirince radyo susmasın: ses öğesi her zaman DOM'da kalır. */}
       <audio ref={radioAudioRef} autoPlay playsInline className="hidden" />
 
@@ -1214,7 +1214,7 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
       )}
 
       <main
-        className="flex-1 w-full max-w-3xl mx-auto overflow-hidden p-0"
+        className="mobile-app-main w-full max-w-3xl mx-auto"
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
       >
@@ -1225,8 +1225,8 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
             className={
               i === tab
                 ? i === 0
-                  ? "animate-in fade-in duration-200"
-                  : "h-[calc(100dvh-4rem-env(safe-area-inset-bottom))] animate-in fade-in slide-in-from-right-4 duration-200"
+                  ? "h-full min-h-0 animate-in fade-in duration-200"
+                  : "h-full min-h-0 overflow-hidden animate-in fade-in slide-in-from-right-4 duration-200"
                 : "hidden"
             }
           >
@@ -1235,7 +1235,7 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
         ))}
       </main>
 
-      <nav className="fixed bottom-0 inset-x-0 z-40 border-t border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80">
+      <nav className="mobile-app-nav z-40 border-t border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80">
         <div className="max-w-3xl mx-auto grid grid-cols-3">
           {TABS.map((t, i) => {
             const active = i === tab;

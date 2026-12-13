@@ -1,10 +1,11 @@
+import DriverSheet from "@/components/DriverSheet";
 import DriverPush from "@/components/DriverPush";
 import { loadResume, saveResume, clearResume, type ResumePoint } from "@/lib/resume";
 import Garage from "@/components/Garage";
 import { readVehicle, saveVehicle, type VehicleId } from "@/lib/vehicles";
 import { usePassedStops, useTrimmedRoutePath } from "@/lib/passed-stops";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bell, BusFront, Gauge, Map as MapIcon, Radio, Route as RouteIcon } from "lucide-react";
 import Peer, { type DataConnection } from "peerjs";
 import {
@@ -118,11 +119,9 @@ import {
 const LIVE_WANT_KEY = "acrob-live-want";
 
 const DRIVER_TABS = [
-  { id: "harita", label: "Harita", icon: MapIcon },
-  { id: "rota", label: "Rota", icon: RouteIcon },
-  { id: "radyo", label: "Radyo", icon: Radio },
-  { id: "hiz", label: "Hız", icon: Gauge },
-  { id: "uyari", label: "Uyarı", icon: Bell },
+  { id: "harita", label: "Servis", icon: MapIcon },
+  { id: "radyo", label: "Telsiz & Radyo", icon: Radio },
+  { id: "bilgi", label: "Durak & Bilgi", icon: RouteIcon },
 ] as const;
 
 const MapView = lazy(() => import("@/components/MapView"));
@@ -296,7 +295,9 @@ function DriverApp({
   cockpitOnRef.current = cockpitOn;
   const [garageOpen, setGarageOpen] = useState(openGarageOnStart);
   const stopStripRef = useRef<HTMLDivElement>(null);
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = useState(2);
+  const [sheetPeek, setSheetPeek] = useState(0);
+  const onSheetPeek = useCallback((px: number) => setSheetPeek(px), []);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const swipeBlockedRef = useRef(false);
   const [plate] = useState(SERVICE_INFO.plate);
@@ -346,7 +347,7 @@ function DriverApp({
   const toastTimerRef = useRef<number | null>(null);
   // Uyarı sekmesi açıldığında rozet sıfırlanır
   useEffect(() => {
-    if (tab === 4) setUnreadAlerts(0);
+    if (tab === 2) setUnreadAlerts(0);
   }, [tab]);
   const [day, setDay] = useState<DayLog | null>(null);
   const dayRef = useRef<DayLog | null>(null);
@@ -872,6 +873,7 @@ function DriverApp({
       setSignalOk(true);
       setSignalRetry(0);
       setRunning(true);
+      setTab(0);
       runningRef.current = true;
       applyDay((d) => openSession(d));
     });
@@ -1035,7 +1037,7 @@ function DriverApp({
         if (p?.type !== "alert") return;
         setAlerts((prev) => [p, ...prev].slice(0, 20));
         // Uyarı sekmesi açık değilse okunmamış sayacı artar (rozet)
-        if (tabRef.current !== 4) setUnreadAlerts((n) => Math.min(n + 1, 99));
+        if (tabRef.current !== 2) setUnreadAlerts((n) => Math.min(n + 1, 99));
         setAlertToast(p);
         if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
         toastTimerRef.current = window.setTimeout(() => setAlertToast(null), 7000);
@@ -1259,6 +1261,7 @@ function DriverApp({
     setConnCount(0);
     setPeerReady(false);
     setRunning(false);
+    setTab(2);
     setPosition(null);
     filterRef.current = initialFilterState();
     setLiveSpeed(0);
@@ -1493,7 +1496,7 @@ function DriverApp({
   };
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="mobile-app-shell">
       {garageOpen && (
         <Garage
           initial={vehicle}
@@ -1504,187 +1507,205 @@ function DriverApp({
           }}
         />
       )}
-      <header
-        className={`border-b border-border bg-card/50 backdrop-blur ${running && tab !== 1 ? "hidden" : "block"}`}
+      <main
+        className="mobile-app-main w-full max-w-3xl"
+        onTouchStart={onTouchStart}
+        onTouchEnd={onTouchEnd}
       >
-        <div className="max-w-5xl mx-auto px-4 py-4 flex items-center gap-3">
-          <Link to="/" className="hud-label hover:text-primary">
-            ← Ana Sayfa
-          </Link>
-          <div className="flex-1 text-center">
-            <h1 className="text-lg font-bold">ŞOFÖR PANELİ</h1>
+        <div className={tab === 0 ? "relative h-full min-h-0 overflow-hidden" : "hidden"}>
+          <div
+            className="absolute inset-0"
+            style={
+              { "--map-bottom-inset": cockpitOn ? "0px" : `${sheetPeek}px` } as React.CSSProperties
+            }
+          >
+            <Suspense fallback={null}>
+              <MapView
+                stops={activeStops}
+                busPosition={busPos}
+                routePath={activeRoutePath}
+                vehicle={vehicle}
+                cockpitOn={cockpitOn}
+                onCockpitChange={setCockpitOn}
+                busHeading={liveHeading}
+                busSpeedKmh={liveSpeed}
+                foggy={foggy}
+                selectedStopId={selectedMapStopId}
+                stopEta={selectedMapStopEta}
+                active={tab === 0}
+                className="h-full"
+              />
+            </Suspense>
           </div>
+          {!cockpitOn && <DriverInfoBadge />}
           <button
             type="button"
-            onClick={() => setGarageOpen(true)}
-            className="hud-label rounded-md border border-border px-3 py-2 hover:text-primary"
+            aria-label="Hız göstergesini büyüt"
+            onClick={() => setSpeedBig((value) => !value)}
+            className={`absolute left-3 top-5 z-[500] flex flex-col items-center justify-center rounded-full border border-primary/50 bg-card/95 text-primary shadow-lg backdrop-blur ${speedBig ? "h-16 w-16" : "h-12 w-12"}`}
           >
-            Garaj
+            <span className={speedBig ? "text-2xl font-black" : "text-xl font-black"}>
+              {Math.round(speedKmh)}
+            </span>
+            <span className="text-[8px] font-bold">km/s</span>
           </button>
-          <DataSheet
-            day={day}
-            history
-            onReset={async () => {
-              const fresh = await clearDay(todayKey());
-              dayRef.current = fresh;
-              setDay(fresh);
-            }}
-          />
+          {!cockpitOn && (
+            <DriverSheet
+              stops={activeStops}
+              selectedId={selectedMapStopId}
+              etas={mapStopEtas}
+              onSelect={setSelectedMapStopId}
+              live={running && signalOk && netOnline}
+              riders={riders.length}
+              onPeekHeight={onSheetPeek}
+            />
+          )}
         </div>
-      </header>
-
-      <main
-        className={`flex-1 w-full mx-auto flex flex-col ${
-          running && tab === 0
-            ? "max-w-none gap-0 overflow-hidden p-0"
-            : `max-w-5xl gap-4 p-4 ${running ? "pb-28" : ""}`
-        }`}
-        onTouchStart={running ? onTouchStart : undefined}
-        onTouchEnd={running ? onTouchEnd : undefined}
-      >
-        <div className={running && tab !== 1 ? "hidden" : "w-full max-w-xl mx-auto"}>
+        <div className={tab === 1 ? "h-full min-h-0 overflow-hidden" : "hidden"}>
+          <Suspense fallback={null}>
+            <DriverRadio
+              active={running}
+              peerRef={peerRef}
+              connectionsRef={connectionsRef}
+              radioStreamRef={radioStreamRef}
+              broadcast={broadcastRadio}
+              listeningCount={radioAudio.listening}
+              receivingCount={radioAudio.receiving}
+            />
+          </Suspense>
+        </div>
+        <div
+          className={tab === 2 ? "driver-settings mobile-scroll" : "hidden"}
+          onTouchStart={(e) => e.stopPropagation()}
+        >
+          <div className="mb-3 flex items-center justify-between gap-2 border-b border-border pb-3">
+            <Link to="/" className="text-xs text-muted-foreground">
+              ← Ana sayfa
+            </Link>
+            <button
+              type="button"
+              onClick={() => setGarageOpen(true)}
+              className="min-h-10 rounded-full border border-border px-3 text-xs"
+            >
+              Garaj
+            </button>
+            <DataSheet
+              day={day}
+              history
+              onReset={async () => {
+                const fresh = await clearDay(todayKey());
+                dayRef.current = fresh;
+                setDay(fresh);
+              }}
+            />
+          </div>
           <DriverPush
             running={running}
             etas={pushEtas}
             getToken={driverAccessToken}
             onSignOut={onSignOut}
           />
-        </div>
-        {!running ? (
-          <div className="panel p-8 max-w-xl mx-auto w-full">
-            <div className="hud-label mb-2">Servis Bilgisi</div>
-            <div className="text-lg font-bold mb-1">
-              {SERVICE_INFO.vehicle} {SERVICE_INFO.year}
-            </div>
-            <div className="text-xs text-muted-foreground mb-6">{SERVICE_INFO.operator}</div>
+          {!running ? (
+            <div className="w-full">
+              <div className="hud-label mb-2">Servis Bilgisi</div>
+              <div className="text-lg font-bold mb-1">
+                {SERVICE_INFO.vehicle} {SERVICE_INFO.year}
+              </div>
+              <div className="text-xs text-muted-foreground mb-6">{SERVICE_INFO.operator}</div>
 
-            <label className="hud-label block mb-2">Plaka (sabit)</label>
-            <input
-              type="text"
-              value={plate}
-              readOnly
-              aria-readonly="true"
-              className="w-full bg-input border border-border rounded-md px-4 py-4 text-xl font-mono font-bold uppercase text-primary cursor-not-allowed focus:outline-none"
-            />
+              <div className="hud-label">{plate}</div>
 
-            {resume && !resumeHandled && (
-              <div className="mt-6 rounded-md border border-primary/40 bg-primary/10 p-4">
-                <div className="hud-label mb-1">Yarım Kalan Sefer</div>
-                <p className="text-sm">
-                  Son geçilen durak: <strong>{resume.stopName}</strong> ·{" "}
-                  {new Date(resume.ts).toLocaleTimeString("tr-TR")}
-                </p>
-                <div className="flex flex-wrap gap-2 mt-3">
-                  <button
-                    onClick={continueFromResume}
-                    className="px-4 py-2 rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90"
-                  >
-                    Kaldığım yerden devam et
-                  </button>
-                  <button
-                    onClick={restartFromBeginning}
-                    className="px-4 py-2 rounded-md border border-border text-sm font-semibold hover:bg-muted"
-                  >
-                    Baştan başla
-                  </button>
+              {resume && !resumeHandled && (
+                <div className="mt-6 rounded-md border border-primary/40 bg-primary/10 p-4">
+                  <div className="hud-label mb-1">Yarım Kalan Sefer</div>
+                  <p className="text-sm">
+                    Son geçilen durak: <strong>{resume.stopName}</strong> ·{" "}
+                    {new Date(resume.ts).toLocaleTimeString("tr-TR")}
+                  </p>
+                  <div className="flex flex-wrap gap-2 mt-3">
+                    <button
+                      onClick={continueFromResume}
+                      className="px-4 py-2 rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90"
+                    >
+                      Kaldığım yerden devam et
+                    </button>
+                    <button
+                      onClick={restartFromBeginning}
+                      className="px-4 py-2 rounded-md border border-border text-sm font-semibold hover:bg-muted"
+                    >
+                      Baştan başla
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            <div className="mt-6">
-              <StopPlanner
-                realStops={realStops}
-                startStopId={startStopId}
-                setStartStopId={setStartStopId}
-                skipped={skipped}
-                setSkipped={setSkipped}
-                riderGroups={riderGroups}
-              />
-            </div>
-
-            {error && (
-              <div className="mt-3 text-sm text-red-400 bg-red-500/10 border border-red-500/30 rounded-md p-3">
-                {error}
-              </div>
-            )}
-            <button
-              onClick={start}
-              className="mt-6 w-full bg-primary text-primary-foreground font-bold py-4 rounded-md hover:bg-primary/90 transition glow-primary text-lg tracking-wide"
-            >
-              YAYINI BAŞLAT
-            </button>
-            <label className="mt-4 flex items-center gap-3 text-sm cursor-pointer">
-              <input
-                type="checkbox"
-                checked={autoStart}
-                onChange={(e) => {
-                  setAutoStart(e.target.checked);
-                  localStorage.setItem("acrob-auto-start", e.target.checked ? "1" : "0");
-                }}
-                className="w-4 h-4 accent-primary"
-              />
-              <span>
-                Araç kontağı açılınca (telefon şarja girince) yayını{" "}
-                <strong>otomatik başlat</strong>
-              </span>
-            </label>
-            <Link to="/rapor" className="hud-label block mt-4 text-center hover:text-primary">
-              → Haftalık Sürüş Raporu
-            </Link>
-            <p className="text-xs text-muted-foreground mt-4 leading-relaxed">
-              "Başlat"a bastığınızda tarayıcı konum izni isteyecek. İzin verdikten sonra yolcular
-              konumunuzu ve durağa kalan süreyi görebilecek. Bu sekmeyi <strong>açık tutun</strong>.
-            </p>
-          </div>
-        ) : (
-          <>
-            <div
-              className={
-                tab === 1
-                  ? "grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-b border-border pb-3"
-                  : "hidden"
-              }
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <span
-                  className={`h-2.5 w-2.5 shrink-0 rounded-full ${signalOk && netOnline ? "bg-primary animate-pulse" : "bg-red-500"}`}
+              <div className="mt-6">
+                <StopPlanner
+                  realStops={realStops}
+                  startStopId={startStopId}
+                  setStartStopId={setStartStopId}
+                  skipped={skipped}
+                  setSkipped={setSkipped}
+                  riderGroups={riderGroups}
                 />
-                <span className="truncate text-xs font-bold uppercase">
+              </div>
+
+              {error && (
+                <div className="mt-3 text-sm text-red-400 bg-red-500/10 border border-red-500/30 rounded-md p-3">
+                  {error}
+                </div>
+              )}
+              <button
+                onClick={start}
+                className="mt-6 w-full bg-primary text-primary-foreground font-bold py-4 rounded-md hover:bg-primary/90 transition glow-primary text-lg tracking-wide"
+              >
+                YAYINI BAŞLAT
+              </button>
+              <label className="mt-4 flex items-center gap-3 text-sm cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoStart}
+                  onChange={(e) => {
+                    setAutoStart(e.target.checked);
+                    localStorage.setItem("acrob-auto-start", e.target.checked ? "1" : "0");
+                  }}
+                  className="w-4 h-4 accent-primary"
+                />
+                <span>
+                  Araç kontağı açılınca (telefon şarja girince) yayını{" "}
+                  <strong>otomatik başlat</strong>
+                </span>
+              </label>
+              <Link to="/rapor" className="hud-label block mt-4 text-center hover:text-primary">
+                → Haftalık Sürüş Raporu
+              </Link>
+              <p className="text-xs text-muted-foreground mt-4 leading-relaxed">
+                "Başlat"a bastığınızda tarayıcı konum izni isteyecek. İzin verdikten sonra yolcular
+                konumunuzu ve durağa kalan süreyi görebilecek. Bu sekmeyi{" "}
+                <strong>açık tutun</strong>.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="my-3 flex items-center justify-between gap-2 border-y border-border py-3">
+                <span className="text-xs font-bold">
                   {!netOnline
                     ? "İnternet yok"
                     : recovering
                       ? "Bağlantı yenileniyor"
                       : !signalOk
-                        ? "Sinyal yenileniyor"
-                        : `Yayında · ${SERVICE_INFO.plate}`}
+                        ? "Konum bekleniyor"
+                        : "● Yayında"}{" "}
+                  · {connCount} yolcu
                 </span>
+                <button
+                  type="button"
+                  onClick={stopBroadcast}
+                  className="min-h-10 rounded-full bg-destructive px-4 text-xs font-bold text-destructive-foreground"
+                >
+                  Seferi bitir
+                </button>
               </div>
-              <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                {connCount} yolcu
-              </span>
-              <button
-                onClick={stopBroadcast}
-                className="shrink-0 rounded-md bg-destructive px-3 py-2 text-xs font-semibold text-destructive-foreground hover:bg-destructive/90"
-              >
-                Durdur
-              </button>
-            </div>
-
-            <div className={tab === 0 ? "hidden" : "flex items-center justify-between mt-1"}>
-              <div className="hud-label">{DRIVER_TABS[tab]?.label}</div>
-              <div className="flex items-center gap-1.5" aria-hidden="true">
-                {DRIVER_TABS.map((item, index) => (
-                  <span
-                    key={item.id}
-                    className={`h-1.5 rounded-full transition-all ${
-                      index === tab ? "w-5 bg-primary" : "w-1.5 bg-border"
-                    }`}
-                  />
-                ))}
-              </div>
-            </div>
-
-            <div className={tab === 1 ? "panel p-5 animate-in fade-in duration-200" : "hidden"}>
               <StopPlanner
                 realStops={realStops}
                 startStopId={startStopId}
@@ -1693,342 +1714,168 @@ function DriverApp({
                 setSkipped={setSkipped}
                 riderGroups={riderGroups}
               />
-              <p className="text-xs text-muted-foreground mt-3">
-                Buradaki değişiklikler anında tüm yolculara gönderilir; süre ve harita güncellenir.
-              </p>
-            </div>
-
-            <div
-              className={
-                tab === 3 ? "grid grid-cols-2 gap-4 animate-in fade-in duration-200" : "hidden"
-              }
-            >
-              <div className="panel p-5">
-                <div className="hud-label mb-2">Hız</div>
-                <div className="text-5xl font-mono font-bold text-primary">
-                  {Math.round(speedKmh)}
-                  <span className="text-sm text-muted-foreground ml-2">km/s</span>
+              <section className="mt-5 border-t border-border pt-3" aria-label="Yolcu uyarıları">
+                <div className="flex items-center justify-between mb-3">
+                  <div className="hud-label">Yolcu Uyarıları (sesli)</div>
+                  {alerts.length > 0 && (
+                    <button
+                      onClick={() => setAlerts([])}
+                      className="text-xs px-3 py-1.5 rounded-md border border-border hover:bg-muted/50"
+                    >
+                      Temizle
+                    </button>
+                  )}
                 </div>
-              </div>
-              <div className="panel p-5">
-                <div className="hud-label mb-2">GPS Doğruluk</div>
-                <div className="text-3xl font-mono font-bold">
-                  {position ? `±${Math.round(position.coords.accuracy)}m` : "—"}
-                </div>
-              </div>
-            </div>
-
-            <div className={tab === 3 ? "block animate-in fade-in duration-200" : "hidden"}>
-              <WeatherCard
-                position={
-                  position
-                    ? { lat: position.coords.latitude, lng: position.coords.longitude }
-                    : null
-                }
-              />
-            </div>
-
-            <div className={tab === 3 ? "panel p-5 animate-in fade-in duration-200" : "hidden"}>
-              <div className="flex items-center justify-between mb-3">
-                <div className="hud-label">Kalıcı Sürüş Sayacı (cihazda saklanır)</div>
-                <button
-                  onClick={async () => {
-                    const fresh = await resetStats();
-                    statsRef.current = fresh;
-                    setStats(fresh);
-                    filterRef.current = initialFilterState();
-                    setLiveSpeed(0);
-                  }}
-                  className="text-xs px-3 py-1.5 rounded-md border border-border hover:bg-muted/50"
-                >
-                  Sıfırla
-                </button>
-              </div>
-              <div className="grid grid-cols-3 gap-4">
-                <div>
-                  <div className="hud-label mb-1">Toplam KM</div>
-                  <div className="text-3xl font-mono font-bold text-primary">
-                    {(stats.totalMeters / 1000).toFixed(2)}
+                {alerts.length === 0 ? (
+                  <div className="text-sm text-muted-foreground">
+                    Henüz uyarı yok. Yolcular mikrofonla "ben yokum" dediğinde burada sesli olarak
+                    duyacaksın.
                   </div>
-                </div>
-                <div>
-                  <div className="hud-label mb-1">Ortalama Hız</div>
-                  <div className="text-3xl font-mono font-bold">
-                    {Math.round(avgSpeedKmh(stats))}
-                    <span className="text-xs text-muted-foreground ml-1">km/s</span>
+                ) : (
+                  <div className="flex flex-col gap-2 max-h-56 overflow-y-auto pr-1">
+                    {alerts.map((a) => (
+                      <div
+                        key={a.ts}
+                        className="flex items-center gap-3 px-3 py-2 rounded-md border border-border"
+                      >
+                        <span className="text-lg">{a.kind === "voice" ? "🎙" : "🙅"}</span>
+                        <div className="flex-1 text-sm">
+                          <div className="font-semibold">{a.stopName ?? "Bilinmeyen durak"}</div>
+                          <div className="text-[11px] font-mono text-muted-foreground">
+                            {new Date(a.ts).toLocaleTimeString("tr-TR")} ·{" "}
+                            {a.kind === "voice" ? "SESLİ MESAJ" : "GELMİYOR"}
+                          </div>
+                        </div>
+                        {a.kind === "voice" && a.audio && (
+                          <button
+                            onClick={() => void playBase64Audio(a.audio!, a.mime ?? "audio/webm")}
+                            className="text-xs px-3 py-1.5 rounded-md border border-border hover:bg-muted/50"
+                          >
+                            ▶ Dinle
+                          </button>
+                        )}
+                        {a.stopId && !skipped.has(a.stopId) && (
+                          <button
+                            onClick={() => {
+                              const next = new Set(skipped);
+                              next.add(a.stopId!);
+                              setSkipped(next);
+                            }}
+                            className="text-xs px-3 py-1.5 rounded-md bg-destructive text-destructive-foreground"
+                          >
+                            Durağı Atla
+                          </button>
+                        )}
+                      </div>
+                    ))}
                   </div>
-                </div>
-                <div>
-                  <div className="hud-label mb-1">En Yüksek Hız</div>
-                  <div className="text-3xl font-mono font-bold">
-                    {Math.round(stats.maxSpeedKmh)}
-                    <span className="text-xs text-muted-foreground ml-1">km/s</span>
-                  </div>
-                </div>
-              </div>
-              <div className="text-xs text-muted-foreground mt-3 font-mono">
-                HAREKET SÜRESİ: {Math.floor(stats.movingSeconds / 60)} dk
-              </div>
-            </div>
-
-            {/* Radyo sekme değişiminde kaldırılmaz; yayın ve istek sırası kesilmez. */}
-            <div className={tab === 2 ? "block animate-in fade-in duration-200" : "hidden"}>
-              <Suspense fallback={null}>
-                <DriverRadio
-                  peerRef={peerRef}
-                  connectionsRef={connectionsRef}
-                  radioStreamRef={radioStreamRef}
-                  broadcast={broadcastRadio}
-                  listeningCount={radioAudio.listening}
-                  receivingCount={radioAudio.receiving}
+                )}
+              </section>
+              <details className="mt-4 border-t border-border py-3">
+                <summary className="cursor-pointer text-sm font-semibold">
+                  Hava durumu ve sürüş özeti
+                </summary>
+                <WeatherCard
+                  position={
+                    position
+                      ? { lat: position.coords.latitude, lng: position.coords.longitude }
+                      : null
+                  }
                 />
-              </Suspense>
-            </div>
-
-            <div className={tab === 4 ? "panel p-5 animate-in fade-in duration-200" : "hidden"}>
-              <div className="flex items-center justify-between mb-3">
-                <div className="hud-label">Yolcu Uyarıları (sesli)</div>
-                {alerts.length > 0 && (
+                <div className="flex items-center justify-between mb-3">
+                  <div className="hud-label">Sürüş özeti</div>
                   <button
-                    onClick={() => setAlerts([])}
+                    onClick={async () => {
+                      const fresh = await resetStats();
+                      statsRef.current = fresh;
+                      setStats(fresh);
+                      filterRef.current = initialFilterState();
+                      setLiveSpeed(0);
+                    }}
                     className="text-xs px-3 py-1.5 rounded-md border border-border hover:bg-muted/50"
                   >
-                    Temizle
+                    Sıfırla
                   </button>
-                )}
-              </div>
-              {alerts.length === 0 ? (
-                <div className="text-sm text-muted-foreground">
-                  Henüz uyarı yok. Yolcular mikrofonla "ben yokum" dediğinde burada sesli olarak
-                  duyacaksın.
                 </div>
-              ) : (
-                <div className="flex flex-col gap-2 max-h-56 overflow-y-auto pr-1">
-                  {alerts.map((a) => (
-                    <div
-                      key={a.ts}
-                      className="flex items-center gap-3 px-3 py-2 rounded-md border border-border"
-                    >
-                      <span className="text-lg">{a.kind === "voice" ? "🎙" : "🙅"}</span>
-                      <div className="flex-1 text-sm">
-                        <div className="font-semibold">{a.stopName ?? "Bilinmeyen durak"}</div>
-                        <div className="text-[11px] font-mono text-muted-foreground">
-                          {new Date(a.ts).toLocaleTimeString("tr-TR")} ·{" "}
-                          {a.kind === "voice" ? "SESLİ MESAJ" : "GELMİYOR"}
-                        </div>
-                      </div>
-                      {a.kind === "voice" && a.audio && (
-                        <button
-                          onClick={() => void playBase64Audio(a.audio!, a.mime ?? "audio/webm")}
-                          className="text-xs px-3 py-1.5 rounded-md border border-border hover:bg-muted/50"
-                        >
-                          ▶ Dinle
-                        </button>
-                      )}
-                      {a.stopId && !skipped.has(a.stopId) && (
-                        <button
-                          onClick={() => {
-                            const next = new Set(skipped);
-                            next.add(a.stopId!);
-                            setSkipped(next);
-                          }}
-                          className="text-xs px-3 py-1.5 rounded-md bg-destructive text-destructive-foreground"
-                        >
-                          Durağı Atla
-                        </button>
-                      )}
+                <div className="grid grid-cols-3 gap-4">
+                  <div>
+                    <div className="hud-label mb-1">Toplam KM</div>
+                    <div className="text-xl font-mono font-bold text-primary">
+                      {(stats.totalMeters / 1000).toFixed(2)}
                     </div>
-                  ))}
+                  </div>
+                  <div>
+                    <div className="hud-label mb-1">Ortalama Hız</div>
+                    <div className="text-xl font-mono font-bold">
+                      {Math.round(avgSpeedKmh(stats))}
+                      <span className="text-xs text-muted-foreground ml-1">km/s</span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="hud-label mb-1">En Yüksek Hız</div>
+                    <div className="text-xl font-mono font-bold">
+                      {Math.round(stats.maxSpeedKmh)}
+                      <span className="text-xs text-muted-foreground ml-1">km/s</span>
+                    </div>
+                  </div>
                 </div>
-              )}
-            </div>
-
-            {/* Harita sekme değişiminde kaldırılmaz; yalnızca gizlenir (yeniden yüklenme yok). */}
-            <div
-              className={
-                tab === 0
-                  ? "relative h-[calc(100dvh-4rem-env(safe-area-inset-bottom))] min-h-[32rem] overflow-hidden bg-background animate-in fade-in duration-200"
-                  : "hidden"
-              }
-            >
-              <div
-                className={`absolute inset-x-0 top-0 overflow-hidden ${cockpitOn ? "bottom-0" : "bottom-[9.5rem]"}`}
-              >
-                <Suspense fallback={null}>
-                  <MapView
-                    stops={activeStops}
-                    busPosition={busPos}
-                    routePath={activeRoutePath}
-                    vehicle={vehicle}
-                    cockpitOn={cockpitOn}
-                    onCockpitChange={setCockpitOn}
-                    busHeading={liveHeading}
-                    busSpeedKmh={liveSpeed}
-                    foggy={foggy}
-                    selectedStopId={selectedMapStopId}
-                    stopEta={selectedMapStopEta}
-                    active={tab === 0}
-                    className="h-full"
-                  />
-                </Suspense>
-              </div>
-              {!cockpitOn && <DriverInfoBadge />}
-              {cockpitOn && (
-                <div
-                  className="absolute right-3 top-5 z-[500] flex h-12 w-12 flex-col items-center justify-center rounded-full border border-primary/50 bg-card/95 text-primary shadow-lg backdrop-blur"
-                  aria-label={`${riders.length} yolcu takip ediyor`}
-                  title="Seni takip eden yolcu"
-                >
-                  <span className="text-[20px] font-black leading-none">{riders.length}</span>
-                  <span className="text-[8px] font-bold uppercase leading-none">yolcu</span>
+                <div className="text-xs text-muted-foreground mt-3 font-mono">
+                  HAREKET SÜRESİ: {Math.floor(stats.movingSeconds / 60)} dk
                 </div>
-              )}
-              <div
-                onClick={() => setSpeedBig((v) => !v)}
-                className={`absolute left-3 top-5 z-[500] flex flex-col items-center justify-center rounded-full border border-primary/50 bg-card/95 text-primary shadow-lg backdrop-blur cursor-pointer transition-all duration-200 ${speedBig ? "h-16 w-16" : "h-12 w-12"}`}
-              >
-                <span
-                  className={`font-black leading-none transition-all duration-200 ${speedBig ? "text-2xl" : "text-[20px]"}`}
-                >
-                  {Math.round(speedKmh)}
-                </span>
-                <span
-                  className={`font-bold uppercase leading-none transition-all duration-200 ${speedBig ? "text-xs" : "text-[8px]"}`}
-                >
-                  km/s
-                </span>
-              </div>
-              <div
-                className={`absolute inset-x-0 bottom-0 z-[510] h-[9.5rem] bg-card/98 ${cockpitOn ? "hidden" : ""} pt-3 shadow-[0_-12px_30px_oklch(0_0_0/0.25)]`}
-              >
-                <div className="mb-2 flex items-center justify-between px-4 text-[10px] font-mono text-muted-foreground">
-                  <span>
-                    {stops
-                      .filter((stop) => stop.kind === "stop")
-                      .findIndex((stop) => stop.id === selectedMapStopId) + 1 || 1}{" "}
-                    / {stops.filter((stop) => stop.kind === "stop").length}
-                  </span>
-                  <span className={signalOk && netOnline ? "text-live" : ""}>
-                    {signalOk && netOnline ? "CANLI" : "KONUM BEKLENİYOR"}
-                  </span>
-                </div>
-                <div
-                  ref={stopStripRef}
-                  className="flex touch-pan-x snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain px-4 pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                  onTouchStart={(event) => event.stopPropagation()}
-                  onTouchEnd={(event) => event.stopPropagation()}
-                >
-                  {activeStops
-                    .filter((stop) => stop.kind === "stop")
-                    .map((stop) => {
-                      const index = stops
-                        .filter((item) => item.kind === "stop")
-                        .findIndex((item) => item.id === stop.id);
-                      const stopEta = mapStopEtas[stop.id];
-                      const stopEtaText = stopEta ? formatEta(stopEta.durationS) : null;
-                      const selected = stop.id === selectedMapStopId;
-                      return (
-                        <Button
-                          key={stop.id}
-                          type="button"
-                          variant="ghost"
-                          onClick={() => setSelectedMapStopId(stop.id)}
-                          className={`h-[5.5rem] w-[78vw] max-w-[19rem] shrink-0 snap-center items-stretch justify-start rounded-lg px-4 py-3 text-left shadow-sm transition ${
-                            selected
-                              ? "border border-primary bg-card/90 ring-1 ring-primary/40 hover:bg-card/90 hover:text-foreground active:bg-card/90"
-                              : "border border-border bg-secondary/70 hover:bg-card/60 hover:text-foreground active:bg-card/70"
-                          }`}
-                        >
-                          <span
-                            className={`mt-1 h-12 w-1 shrink-0 rounded-full ${selected ? "bg-primary" : "bg-muted"}`}
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-bold">
-                              {index + 1}. {stop.name}
-                            </span>
-                            <span className="mt-1 block text-lg font-black text-primary">
-                              {stopEtaText
-                                ? `${stopEtaText.minutes} dk ${stopEtaText.secs} sn`
-                                : "—"}
-                            </span>
-                            <span className="block text-[10px] text-muted-foreground">
-                              Tahmini varış süresi
-                            </span>
-                          </span>
-                        </Button>
-                      );
-                    })}
-                </div>
-              </div>
-            </div>
-          </>
-        )}
+                <Link to="/rapor" className="mt-3 block text-sm text-primary">
+                  Haftalık sürüş raporu →
+                </Link>
+              </details>
+            </>
+          )}
+        </div>
       </main>
-
       {running && alertToast && (
         <button
           type="button"
           onClick={() => {
-            setTab(4);
+            setTab(2);
             setAlertToast(null);
           }}
-          className="fixed inset-x-2 bottom-[76px] z-50 flex items-center gap-3 rounded-lg border border-primary/60 bg-card/95 px-4 py-3 text-left shadow-lg backdrop-blur animate-in fade-in slide-in-from-bottom-2"
+          className="absolute inset-x-2 bottom-[calc(68px_+_env(safe-area-inset-bottom))] z-[600] flex items-center gap-3 rounded-2xl border border-primary/60 bg-card/95 px-4 py-3 text-left shadow-lg"
         >
-          <span className="text-xl" aria-hidden="true">
-            {alertToast.kind === "voice" ? "🎙" : "🙅"}
-          </span>
+          <span aria-hidden="true">{alertToast.kind === "voice" ? "🎙" : "🙅"}</span>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-semibold">
               {alertToast.stopName ?? "Bilinmeyen durak"}
             </span>
-            <span className="block text-[11px] font-mono text-muted-foreground">
-              {alertToast.kind === "voice" ? "SESLİ MESAJ" : "GELMİYOR"} · dokun ve gör
+            <span className="text-[11px] text-muted-foreground">
+              {alertToast.kind === "voice" ? "Sesli mesaj" : "Gelmiyor"} · dokun ve gör
             </span>
           </span>
         </button>
       )}
-
-      {running && (
-        <nav className="fixed bottom-0 inset-x-0 z-40 border-t border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80">
-          <div className="max-w-5xl mx-auto grid grid-cols-5">
-            {DRIVER_TABS.map((item, index) => {
-              const active = index === tab;
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setTab(index)}
-                  aria-current={active ? "page" : undefined}
-                  aria-label={
-                    item.id === "uyari" && unreadAlerts > 0
-                      ? `${item.label} sekmesi, ${unreadAlerts} yeni uyarı`
-                      : `${item.label} sekmesi`
-                  }
-                  className={`relative flex min-w-0 flex-col items-center gap-1 py-2.5 text-[11px] font-semibold uppercase transition ${
-                    active ? "text-primary" : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <Icon className="h-5 w-5" aria-hidden="true" />
-                  <span className="w-full truncate px-1">{item.label}</span>
-                  {item.id === "radyo" && radioStreamRef.current && (
-                    <span className="absolute top-1.5 right-1/2 translate-x-4 live-dot" />
-                  )}
-                  {item.id === "uyari" && unreadAlerts > 0 && (
-                    <span className="absolute top-1 right-1/2 translate-x-5 min-w-[18px] rounded-full bg-destructive px-1 text-[10px] font-bold leading-[18px] text-destructive-foreground">
-                      {unreadAlerts}
-                    </span>
-                  )}
-                  {active && (
-                    <span className="absolute top-0 inset-x-3 h-0.5 rounded-full bg-primary" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-          <div className="h-[env(safe-area-inset-bottom)]" />
-        </nav>
-      )}
+      <nav className="mobile-app-nav z-40 border-t border-border bg-card/95 backdrop-blur">
+        <div className="mx-auto grid max-w-3xl grid-cols-3">
+          {DRIVER_TABS.map((item, index) => {
+            const Icon = item.icon;
+            return (
+              <button
+                type="button"
+                key={item.id}
+                onClick={() => setTab(index)}
+                aria-current={index === tab ? "page" : undefined}
+                aria-label={`${item.label} sekmesi`}
+                className={`relative flex flex-col items-center justify-center gap-1 px-1 py-2.5 text-[11px] font-semibold uppercase ${index === tab ? "text-primary" : "text-muted-foreground"}`}
+              >
+                <Icon className="h-5 w-5" strokeWidth={1.8} />
+                <span className="w-full truncate">{item.label}</span>
+                {index === 2 && unreadAlerts > 0 && (
+                  <span className="absolute right-1/2 top-1 translate-x-5 rounded-full bg-destructive px-1.5 text-[10px] text-destructive-foreground">
+                    {unreadAlerts}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <div className="h-[env(safe-area-inset-bottom)]" />
+      </nav>
     </div>
   );
 }

@@ -11,18 +11,23 @@ const presence = (over: Partial<PresencePayload> = {}): PresencePayload => ({
 
 describe("yolcu kadrosu", () => {
   it("yolcunun adı ve istediği kod şoför listesine girer", () => {
-    const riders = upsertRider([], "a", presence({ name: " Yaren Azra ", code: "0658" }), 5);
+    const riders = upsertRider([], "a", presence({ name: " Yaren Azra ", code: "0648" }), 5);
     expect(riders).toEqual([
       {
         peerId: "a",
         stopId: "pazar",
         stopName: "Pazar Sokak",
         name: "Yaren Azra",
-        code: "0658",
+        code: "0648",
         attendance: null,
         ts: 5,
       },
     ]);
+  });
+
+  it("izin verilen aralık dışındaki koda boş bir yolcu kodu verir", () => {
+    const riders = upsertRider([], "a", presence({ code: "0658" }), 1);
+    expect(riders[0]?.code).toBe("0601");
   });
 
   it("kod seçmeyene boş numara verilir ve sonraki bildirimde değişmez", () => {
@@ -41,16 +46,16 @@ describe("yolcu kadrosu", () => {
   });
 
   it("gelmeyeceğim cevabı yalnızca değiştiği anda haber olur", () => {
-    const first = upsertRider([], "a", presence({ code: "0658" }), 1);
-    const second = upsertRider(first, "a", presence({ code: "0658", attendance: "skip" }), 2);
+    const first = upsertRider([], "a", presence({ code: "0648" }), 1);
+    const second = upsertRider(first, "a", presence({ code: "0648", attendance: "skip" }), 2);
     expect(attendanceChanges(first, second).map((r) => r.attendance)).toEqual(["skip"]);
-    const third = upsertRider(second, "a", presence({ code: "0658", attendance: "skip" }), 3);
+    const third = upsertRider(second, "a", presence({ code: "0648", attendance: "skip" }), 3);
     expect(attendanceChanges(second, third)).toEqual([]);
   });
 
   it("kadro kod sırasıyla yayınlanır", () => {
-    let riders = upsertRider([], "a", presence({ code: "0658" }), 1);
+    let riders = upsertRider([], "a", presence({ code: "0648" }), 1);
     riders = upsertRider(riders, "b", presence({ code: "0619" }), 2);
-    expect(toRoster(riders).map((e) => e.code)).toEqual(["0619", "0658"]);
+    expect(toRoster(riders).map((e) => e.code)).toEqual(["0619", "0648"]);
   });
 });

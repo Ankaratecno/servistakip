@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Music, Pause, Play, Volume2 } from "lucide-react";
-import { RequestDisplay } from "@/components/DriverRadio";
+import { RequestDisplay } from "@/components/RequestDisplay";
 import { MUSIC_STATIONS, stationOf } from "@/lib/stations";
 import type { RadioStatePayload } from "@/lib/radio";
 
@@ -22,6 +22,10 @@ interface PassengerRadioProps {
   songMsg: string | null;
   /** Alt bölüm: telsiz. */
   children: ReactNode;
+  driver?: boolean;
+  sideControl?: ReactNode;
+  headerControls?: ReactNode;
+  playbackControls?: ReactNode;
 }
 
 const BAND_MIN = 88;
@@ -48,6 +52,10 @@ export default function PassengerRadio({
   songPct,
   songMsg,
   children,
+  driver = false,
+  sideControl,
+  headerControls,
+  playbackControls,
 }: PassengerRadioProps) {
   const station = stationOf(radio?.station);
   const playing = live && on;
@@ -62,12 +70,12 @@ export default function PassengerRadio({
 
   return (
     <div
-      className="flex h-full flex-col bg-background"
+      className="radio-screen flex h-full min-h-0 flex-col overflow-hidden bg-background"
       style={{ "--station": station.accent } as CSSProperties}
     >
       <section
         aria-label="Servis radyosu"
-        className="flex min-h-0 flex-1 flex-col justify-between gap-3 px-5 pb-4 pt-[max(1.25rem,env(safe-area-inset-top))]"
+        className="radio-main flex min-h-0 flex-1 flex-col justify-between gap-3 px-5 pb-4 pt-[max(1.25rem,env(safe-area-inset-top))]"
         style={{
           background:
             "radial-gradient(130% 75% at 50% 0%, color-mix(in oklab, var(--station) 26%, transparent), transparent 72%)",
@@ -86,8 +94,9 @@ export default function PassengerRadio({
             <span className={live ? "text-live" : ""}>{statusText}</span>
           </div>
 
+          {headerControls}
           {/* Frekans bandı: iki istasyon, ibre yayındaki istasyonda durur. */}
-          <div className="relative mt-4 h-16" aria-hidden="true">
+          <div className="radio-band relative mt-4 h-16" aria-hidden="true">
             <div
               className="absolute inset-x-0 top-5 h-4 opacity-60"
               style={{
@@ -134,7 +143,7 @@ export default function PassengerRadio({
 
         <div className="min-w-0 text-center">
           <div
-            className="truncate text-4xl font-black leading-none tracking-tight"
+            className="radio-title truncate text-4xl font-black leading-none tracking-tight"
             style={{ color: live ? "var(--station)" : "var(--muted-foreground)" }}
           >
             {station.name}
@@ -144,7 +153,7 @@ export default function PassengerRadio({
           </div>
 
           <div
-            className="mx-auto mt-4 flex h-10 w-48 items-end justify-center gap-1"
+            className="radio-eq mx-auto mt-4 flex h-10 w-48 items-end justify-center gap-1"
             aria-hidden="true"
           >
             {BARS.map((height, index) => (
@@ -171,7 +180,9 @@ export default function PassengerRadio({
               </>
             ) : (
               <p className="text-sm text-muted-foreground">
-                Şoför yayına başlayınca müzik burada çalar.
+                {driver
+                  ? "Müzik seçip yayını başlatın."
+                  : "Şoför yayına başlayınca müzik burada çalar."}
               </p>
             )}
           </div>
@@ -179,28 +190,30 @@ export default function PassengerRadio({
 
         <div>
           <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
-            <label className="flex cursor-pointer flex-col items-center gap-1 justify-self-start text-[11px] font-semibold text-muted-foreground">
-              <span className="flex h-12 w-12 items-center justify-center rounded-full border border-border bg-secondary/70 text-foreground">
-                <Music className="h-5 w-5" aria-hidden="true" />
-              </span>
-              Şarkı iste
-              <input
-                type="file"
-                accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus"
-                className="sr-only"
-                onChange={(event) => {
-                  onSong(event.target.files?.[0] ?? null);
-                  event.target.value = "";
-                }}
-              />
-            </label>
+            {sideControl ?? (
+              <label className="flex cursor-pointer flex-col items-center gap-1 justify-self-start text-[11px] font-semibold text-muted-foreground">
+                <span className="flex h-12 w-12 items-center justify-center rounded-full border border-border bg-secondary/70 text-foreground">
+                  <Music className="h-5 w-5" aria-hidden="true" />
+                </span>
+                Şarkı iste
+                <input
+                  type="file"
+                  accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus"
+                  className="sr-only"
+                  onChange={(event) => {
+                    onSong(event.target.files?.[0] ?? null);
+                    event.target.value = "";
+                  }}
+                />
+              </label>
+            )}
 
             <button
               type="button"
               onClick={onToggle}
               aria-pressed={on}
               aria-label={on ? "Sesi kapat" : "Sesi aç"}
-              className={`flex h-[4.5rem] w-[4.5rem] items-center justify-center rounded-full bg-primary text-primary-foreground shadow-[0_10px_30px_oklch(0_0_0/0.5)] transition active:scale-95 ${
+              className={`radio-play flex h-[4.5rem] w-[4.5rem] items-center justify-center rounded-full bg-primary text-primary-foreground shadow-[0_10px_30px_oklch(0_0_0/0.5)] transition active:scale-95 ${
                 invite ? "animate-pulse ring-4 ring-primary/40" : ""
               }`}
             >
@@ -236,6 +249,7 @@ export default function PassengerRadio({
             </span>
           </div>
 
+          {playbackControls}
           {songPct !== null ? (
             <div className="mt-2" role="status">
               <div className="h-1 overflow-hidden rounded-full bg-muted">
@@ -258,7 +272,7 @@ export default function PassengerRadio({
 
       <section
         aria-label="Telsiz"
-        className="shrink-0 rounded-t-[2rem] border-t border-border bg-card"
+        className="radio-telsiz shrink-0 rounded-t-[2rem] border-t border-border bg-card"
         onTouchStart={(event) => event.stopPropagation()}
       >
         {children}

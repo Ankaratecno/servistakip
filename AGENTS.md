@@ -31,6 +31,8 @@ use the editor.
 
 ## Project rules
 
+- Use stable bypass ids: stop skips must survive renumbering.
+
 - The cockpit image is a real file in the repo (`src/assets/cockpit.webp`, bundled import in MapView), never a CDN `.asset.json` pointer; gauge/wheel CSS uses its 1008×1681 pixel coordinates. Why: the user moves the project by ZIP and CDN pointers break in other projects.
 
 - `pages/` and `vite.pages.config.ts` are the static GitHub Pages SPA build (`bun run build:pages`), not app routes; app pages stay in `src/routes/`. Why: the repo also deploys to GitHub Pages via `.github/workflows/ci.yml`.
@@ -55,3 +57,7 @@ use the editor.
 - Push enrolment and attendance state comes from one `usePassengerPush` call in the passenger page and is shown only in the bottom card; the enrolled stop id is remembered in localStorage and re-registered when the stop changes. Why: duplicate panels showed different answers, and there is no separate "renew" button.
 - In-app approach feedback is decided by `approachCue` in `src/lib/approach-alert.ts` (tested): nothing at the near stage, one soft chime plus short vibration and a card pulse at arriving; no local `Notification` from the page. Why: Web Push already notifies, and the loud in-app alarm annoyed passengers.
 - Passenger radio/telsiz (`PassengerRadio.tsx`, `PassengerTelsiz.tsx`) and info (`PassengerInfo.tsx`) tabs are single full-height screens without page scroll, titles or stacked `.panel` cards; controls inside them stop touch propagation so tab swipes don't fire. Why: the user wants one glanceable screen per tab.
+
+- Mobile panes share `mobile-app-shell` and in-flow navigation; no map height floor. Why: short phones must not scroll the page.
+- `PassengerRadio` shares role visuals; driver lists open inside the pane. Why: no stacked panels.
+- `telsiz-hardware.ts` binds only armed, running trips; hangup only stops and duplicate signals are debounced. Why: hardware delivery varies; privacy first.

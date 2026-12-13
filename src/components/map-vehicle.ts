@@ -30,18 +30,12 @@ export function vanElement(vehicle: VehicleId) {
     slice.style.setProperty("--shade", `${78 + i * 4}%`);
     return slice;
   });
-  // Alt gövdeye far ve stop lambaları, üst kenarına dört köşe sinyal lambası.
+  // Alt gövdeye far ve stop lambaları.
   addParts(lower[1], [
     "map-van-head is-left",
     "map-van-head is-right",
     "map-van-tail is-left",
     "map-van-tail is-right",
-  ]);
-  addParts(lower[4], [
-    "map-van-blinker is-front is-l",
-    "map-van-blinker is-front is-r",
-    "map-van-blinker is-rear is-l",
-    "map-van-blinker is-rear is-r",
   ]);
   const mirrors = vanSlice("map-van-mirrors", 15);
   // Cam kuşağı öne doğru kısalarak eğimli ön camı oluşturur; servis aracı yüksek tavanlıdır.
@@ -61,7 +55,7 @@ export function vanElement(vehicle: VehicleId) {
   return van;
 }
 
-/** Zemine yatan rozet: durum halkası, far hüzmesi, sinyal ışıltıları ve araç. */
+/** Zemine yatan rozet: durum halkası, far hüzmesi ve araç. */
 export function vehicleBadge(vehicle: VehicleId) {
   const badge = document.createElement("span");
   badge.className = "map-bus-badge is-parked";
@@ -72,13 +66,9 @@ export function vehicleBadge(vehicle: VehicleId) {
   // Far hüzmesi: zemine, aracın önüne düşer.
   const beam = document.createElement("span");
   beam.className = "map-bus-beam";
-  const glowLeft = document.createElement("span");
-  glowLeft.className = "map-bus-sig is-l";
-  const glowRight = document.createElement("span");
-  glowRight.className = "map-bus-sig is-r";
   const van = vanElement(vehicle);
-  for (const el of [ring, beam, glowLeft, glowRight, van]) el.setAttribute("aria-hidden", "true");
-  badge.append(ring, beam, glowLeft, glowRight, van);
+  for (const el of [ring, beam, van]) el.setAttribute("aria-hidden", "true");
+  badge.append(ring, beam, van);
   return badge;
 }
 

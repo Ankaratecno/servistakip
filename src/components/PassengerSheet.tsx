@@ -74,7 +74,7 @@ export default function PassengerSheet({
   return (
     <section
       aria-label="Durağınız ve servis durumu"
-      className={`absolute inset-x-2 bottom-2 z-[510] mx-auto max-w-xl overflow-hidden rounded-3xl border bg-card/85 backdrop-blur-md ${
+      className={`map-sheet absolute inset-x-2 bottom-2 z-[510] mx-auto max-w-xl overflow-hidden rounded-3xl border bg-card/85 backdrop-blur-md ${
         urgent ? "sheet-urgent" : "border-border shadow-[0_8px_30px_oklch(0_0_0/0.45)]"
       }`}
     >
@@ -206,7 +206,7 @@ export default function PassengerSheet({
       </div>
 
       {open && (
-        <div className="max-h-[42dvh] overflow-y-auto overscroll-contain border-t border-border px-4 py-3">
+        <div className="max-h-[min(42dvh,calc(100cqh_-_12rem))] overflow-y-auto overscroll-contain border-t border-border px-4 py-3">
           <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             Güzergâh · durağınızı değiştirmek için dokunun
           </div>

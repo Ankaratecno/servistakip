@@ -870,3 +870,206 @@
     opacity: 0.25;
   }
 }
+
+/* One viewport, one active pane. Navigation participates in layout, never overlays it. */
+.mobile-app-shell {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--background);
+}
+html:has(.mobile-app-shell),
+body:has(.mobile-app-shell) {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.mobile-app-main {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  margin-inline: auto;
+  container-type: size;
+}
+.mobile-app-nav {
+  flex: none;
+}
+.mobile-app-nav button {
+  min-height: 60px;
+  min-width: 0;
+  letter-spacing: 0.02em;
+}
+.mobile-app-shell * {
+  scrollbar-width: none;
+}
+.mobile-app-shell *::-webkit-scrollbar {
+  display: none;
+}
+.mobile-scroll {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.driver-settings > .panel,
+.driver-settings .panel {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 12px 0;
+}
+.driver-settings {
+  padding: max(12px, env(safe-area-inset-top)) 16px 16px;
+}
+.map-sheet {
+  max-height: calc(100% - 76px);
+}
+.driver-sheet-list {
+  max-height: min(35dvh, 200px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.radio-sheet {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+  padding: max(16px, env(safe-area-inset-top)) 16px 16px;
+}
+.radio-sheet-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.radio-sheet-content > div {
+  border-radius: 0;
+  border-inline: 0;
+  background: transparent;
+}
+@media (max-height: 740px) {
+  .radio-main {
+    padding: max(10px, env(safe-area-inset-top)) 16px 10px;
+    gap: 6px;
+  }
+  .radio-band {
+    margin-top: 8px;
+    height: 54px;
+  }
+  .radio-title {
+    font-size: 30px;
+  }
+  .radio-eq {
+    height: 24px;
+    margin-top: 8px;
+  }
+  .radio-play {
+    width: 60px;
+    height: 60px;
+  }
+  .telsiz-body {
+    padding: 8px 16px 10px;
+  }
+  .telsiz-ring {
+    width: 92px;
+    height: 92px;
+    margin-top: 6px;
+  }
+  .telsiz-button {
+    width: 80px;
+    height: 80px;
+  }
+  .info-screen {
+    padding-top: max(10px, env(safe-area-inset-top));
+    padding-bottom: 8px;
+  }
+  .info-screen > section {
+    margin-top: 10px;
+  }
+  .info-screen > section[aria-label="Servis aracı"] {
+    padding-block: 8px;
+  }
+  .info-screen label {
+    padding-block: 8px;
+  }
+  .info-screen .text-7xl {
+    font-size: 48px;
+  }
+  .info-screen .text-6xl {
+    font-size: 44px;
+  }
+  .map-sheet > div > div {
+    padding-bottom: 8px;
+  }
+}
+@media (max-height: 610px) {
+  .radio-main {
+    gap: 4px;
+    padding-block: max(6px, env(safe-area-inset-top)) 6px;
+  }
+  .radio-title {
+    font-size: 26px;
+  }
+  .radio-eq {
+    height: 10px;
+    margin-top: 4px;
+  }
+  .radio-main .mt-3 {
+    margin-top: 6px;
+  }
+  .radio-play {
+    width: 52px;
+    height: 52px;
+  }
+  .telsiz-ring {
+    height: 70px;
+    width: 70px;
+    margin-top: 4px;
+  }
+  .telsiz-button {
+    height: 64px;
+    width: 64px;
+  }
+  .telsiz-body {
+    padding-block: 6px;
+  }
+  .telsiz-body p {
+    margin-top: 4px;
+    font-size: 11px;
+  }
+}
+@media (max-width: 360px) {
+  .mobile-app-nav button {
+    font-size: 10px;
+  }
+  .map-sheet > div > div > .grid:first-child {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .map-sheet > div > div > .grid:first-child > div:nth-child(2) {
+    grid-row: 2;
+    grid-column: 1;
+    text-align: left;
+  }
+  .map-sheet > div > div > .grid:first-child > div:nth-child(2) > div {
+    justify-content: flex-start;
+  }
+  .map-sheet > div > div > .grid:first-child > button {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+  .map-sheet .text-5xl {
+    font-size: 32px;
+  }
+  .map-sheet .text-3xl {
+    font-size: 26px;
+  }
+}

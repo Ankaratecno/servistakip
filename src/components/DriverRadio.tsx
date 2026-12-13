@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { Mic, Music, Play, Pause } from "lucide-react";
+import PassengerRadio from "@/components/PassengerRadio";
+import { RequestDisplay } from "@/components/RequestDisplay";
+import { bindTelsizHardware, setTelsizMicrophoneActive } from "@/lib/telsiz-hardware";
 import type Peer from "peerjs";
 import type { DataConnection, MediaConnection } from "peerjs";
 import {
@@ -49,24 +53,7 @@ import {
 } from "@/lib/driver-library";
 import { STATIONS, stationBadge, stationOf, type StationId } from "@/lib/stations";
 
-export function RequestDisplay({ title, rider }: { title: string | null; rider: string | null }) {
-  const [showRider, setShowRider] = useState(false);
-  useEffect(() => {
-    if (!rider) {
-      setShowRider(false);
-      return;
-    }
-    setShowRider(false);
-    const id = window.setInterval(() => setShowRider((s) => !s), 4000);
-    return () => window.clearInterval(id);
-  }, [rider]);
-
-  return (
-    <div className="font-bold text-lg tracking-wide truncate text-foreground">
-      {showRider && rider ? `· ${rider}` : (title ?? "—")}
-    </div>
-  );
-}
+export { RequestDisplay } from "@/components/RequestDisplay";
 
 interface Track {
   id: string;
@@ -81,6 +68,7 @@ export default function DriverRadio({
   broadcast,
   listeningCount = 0,
   receivingCount = 0,
+  active = true,
 }: {
   peerRef: React.MutableRefObject<Peer | null>;
   connectionsRef: React.MutableRefObject<Set<DataConnection>>;
@@ -88,7 +76,11 @@ export default function DriverRadio({
   broadcast: (p: RadioStatePayload) => void;
   listeningCount?: number;
   receivingCount?: number;
+  active?: boolean;
 }) {
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [hardwareReady, setHardwareReady] = useState(false);
+  const [hardwareSignal, setHardwareSignal] = useState<string | null>(null);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -329,8 +321,10 @@ export default function DriverRadio({
       setListenReady(ready);
       setReceiveBlocked(!ready);
       if (!ready) setMicErr("Telsiz sesi açılamadı. Bu düğmeye tekrar dokun.");
+      return ready;
     } catch {
       setMicErr("Telsiz sesi açılamadı. Tarayıcının ses iznini kontrol et.");
+      return false;
     }
   };
 
@@ -341,6 +335,7 @@ export default function DriverRadio({
     talkTimerRef.current = null;
     setOpeningTalk(false);
     setTalking(false);
+    setTelsizMicrophoneActive(false);
     if (!talkingRef.current) return;
     talkingRef.current = false;
     const ctx = ctxRef.current;
@@ -352,7 +347,7 @@ export default function DriverRadio({
   };
 
   const startTalk = async () => {
-    if (talkAbortRef.current || incomingRef.current) return;
+    if (!active || talkAbortRef.current || incomingRef.current) return;
     const controller = new AbortController();
     talkAbortRef.current = controller;
     setOpeningTalk(true);
@@ -367,6 +362,7 @@ export default function DriverRadio({
       telsizCue(ctx, gainRef.current!);
       talkingRef.current = true;
       setTalking(true);
+      setTelsizMicrophoneActive(true);
       setOpeningTalk(false);
       talkTimerRef.current = window.setTimeout(() => {
         stopTalk();
@@ -1063,12 +1059,40 @@ export default function DriverRadio({
     };
   }, []);
 
-  // Araç teybi / Bluetooth ekranında parça adı ve tuş kontrolleri
+  const hardwareActions = useRef({
+    toggle: () => {},
+    stop: () => {},
+    next: () => {},
+    prev: () => {},
+  });
+  hardwareActions.current = {
+    toggle: () => {
+      if (talkAbortRef.current) stopTalk();
+      else void startTalk();
+    },
+    stop: stopTalk,
+    next,
+    prev,
+  };
   useEffect(() => {
-    setMediaHandlers({ play: toggle, pause: toggle, next, prev });
-    return () => setMediaHandlers({});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (!hardwareReady || !active) {
+      setMediaHandlers({
+        next: () => hardwareActions.current.next(),
+        prev: () => hardwareActions.current.prev(),
+      });
+      return () => setMediaHandlers({});
+    }
+    return bindTelsizHardware({
+      toggle: () => hardwareActions.current.toggle(),
+      stop: () => hardwareActions.current.stop(),
+      next: () => hardwareActions.current.next(),
+      prev: () => hardwareActions.current.prev(),
+      onSignal: setHardwareSignal,
+    });
+  }, [hardwareReady, active]);
+  useEffect(() => {
+    if (!active) stopTalk();
+  }, [active]);
 
   // Durumu düzenli yayınla: sonradan bağlanan yolcu da doğru parçayı görsün
   useEffect(() => {
@@ -1186,297 +1210,299 @@ export default function DriverRadio({
   const current = tracks[index] ?? null;
   const talkOnly = stationOf(station).talkOnly;
 
+  const radioState: RadioStatePayload = {
+    type: "radio",
+    playing,
+    title: nowRequest?.title ?? current?.name ?? null,
+    rider: nowRequest ? riderLabel(nowRequest) : null,
+    index,
+    total: tracks.length,
+    station,
+    ts: Date.now(),
+  };
   return (
-    <div className="panel p-5">
-      <div className="flex items-center justify-between mb-3">
-        <div className="hud-label">Servis Radyosu</div>
-        <div className="text-[11px] font-mono text-muted-foreground">
-          {talkOnly ? "ANONS HATTI" : `${tracks.length} PARÇA`} · {listeningCount}/
-          {connectionsRef.current.size} DİNLİYOR
-        </div>
-      </div>
+    <div className="relative h-full min-h-0">
+      <PassengerRadio
+        radio={radioState}
+        live={playing || !!onAir}
+        on={playing}
+        streamOk={true}
+        touched={true}
+        volume={volume}
+        onToggle={toggle}
+        onVolume={setVolume}
+        onSong={() => {}}
+        songPct={null}
+        songMsg={err}
+        driver
+        sideControl={
+          <button
+            type="button"
+            onClick={() => setLibraryOpen(true)}
+            aria-label="Müzik ve istek listesini aç"
+            className="flex flex-col items-center gap-1 justify-self-start text-[11px] text-muted-foreground"
+          >
+            <span className="flex h-12 w-12 items-center justify-center rounded-full border border-border bg-secondary/70 text-foreground">
+              <Music className="h-5 w-5" />
+            </span>
+            Müzikler{queue.length > 0 ? ` · ${queue.length}` : ""}
+          </button>
+        }
 
-      {/* İstasyon seçimi: Elektro Radyo · Enterasan Radyo · Telsiz */}
-      <div className="mb-4 grid grid-cols-3 gap-2">
-        {STATIONS.map((s) => {
-          const on = s.id === station;
-          return (
+        playbackControls={
+          <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
             <button
-              key={s.id}
               type="button"
-              onClick={() => void switchStation(s.id)}
-              aria-pressed={on}
-              className={`rounded-md border px-2 py-2 text-left transition ${
-                on ? "border-primary bg-primary/10" : "border-border hover:bg-muted/40"
-              }`}
+              onClick={prev}
+              disabled={!tracks.length}
+              className="min-h-6 disabled:opacity-40"
             >
-              <span
-                className="block font-mono text-[10px] leading-none"
-                style={{ color: on ? s.accent : undefined }}
-              >
-                {s.callSign}
-              </span>
-              <span className="mt-1 block truncate text-xs font-bold">{s.short}</span>
+              ⏮ Önceki
             </button>
-          );
-        })}
-      </div>
-
-      {!talkOnly && (
-        <>
-          <label className="block">
-            <span className="sr-only">Müzik dosyaları seç</span>
-            <input
-              type="file"
-              accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus,.wma"
-              multiple
-              onChange={(e) => {
-                onFiles(e.target.files);
-                e.target.value = "";
-              }}
-              className="w-full text-sm file:mr-3 file:px-4 file:py-2 file:rounded-md file:border-0 file:bg-primary file:text-primary-foreground file:font-semibold text-muted-foreground"
-            />
-          </label>
-          <p className="text-xs text-muted-foreground mt-2">
-            USB'den telefona kopyaladığın MP3'leri seç; yayın açıkken tüm yolcular canlı dinler.
-          </p>
-        </>
-      )}
-
-      <div className="mt-4 rounded-md border border-border bg-card/80 p-4">
-        <div className="text-[11px] font-mono text-muted-foreground mb-2">
-          {stationBadge(station)}
-          {" · "}
-          {onAir ? "JINGLE" : nowRequest ? "İSTEK YAYINDA" : playing ? "YAYINDA" : "DURAKLATILDI"}
-          {tracks.length > 0 && ` · ${index + 1}/${tracks.length}`}
-        </div>
-        <RequestDisplay
-          title={
-            onAir
-              ? current
-                ? current.name
-                : null
-              : nowRequest
-                ? nowRequest.title
-                : current
-                  ? current.name
-                  : null
-          }
-          rider={nowRequest && !onAir ? `${riderLabel(nowRequest).toUpperCase()} İSTEĞİ` : null}
-        />
-        {/* #27: yolcular gerçekten duyuyor mu? */}
-        <div className="text-[11px] font-mono mt-3">
-          <span className="text-muted-foreground">SES ULAŞAN: </span>
-          {receivingCount}/{connectionsRef.current.size}
-          <span className="text-muted-foreground"> · SESİ AÇAN: </span>
-          {listeningCount}
-        </div>
-      </div>
-
-      {/* Telsiz: basılı tut, konuş — tüm dinleyen yolcular duyar */}
-      <div className="mt-3 rounded-md border border-border p-3">
-        <div className="hud-label mb-2">Çift Taraflı Telsiz</div>
-        <div role="status" className="text-xs font-mono mb-3 text-muted-foreground">
-          {receiving
-            ? `RX · ${receiving}`
-            : talking
-              ? "TX · YOLCULARA CANLI SES"
-              : openingTalk
-                ? "MİKROFON AÇILIYOR…"
-                : "HAT HAZIR · YOLCULARA ANONS"}
-        </div>
-        <button
-          type="button"
-          className="mb-3 w-full rounded-md border border-border py-3 text-sm font-bold"
-          onClick={() => void enableTelsizListening()}
-        >
-          {listenReady && !receiveBlocked ? "🔊 TELSİZ DİNLEME AÇIK" : "🔊 TELSİZ DİNLEMEYİ AÇ"}
-        </button>
-        {receiveBlocked && (
-          <p role="alert" className="mb-3 text-xs text-destructive">
-            Yolcunun sesi geldi ama tarayıcı sesi durdurdu. Telsiz dinlemeyi aç düğmesine dokun.
-          </p>
-        )}
-        <button
-          type="button"
-          disabled={receiving !== null}
-          aria-pressed={talking}
-          onPointerDown={(e) => {
-            if (e.button !== 0) return;
-            e.preventDefault();
-            e.currentTarget.setPointerCapture(e.pointerId);
-            void startTalk();
-          }}
-          onPointerUp={stopTalk}
-          onPointerCancel={stopTalk}
-          onLostPointerCapture={stopTalk}
-          onKeyDown={(e) => {
-            if ((e.key === " " || e.key === "Enter") && !e.repeat) {
-              e.preventDefault();
-              void startTalk();
-            }
-          }}
-          onKeyUp={(e) => {
-            if (e.key === " " || e.key === "Enter") {
-              e.preventDefault();
-              stopTalk();
-            }
-          }}
-          onBlur={stopTalk}
-          className={`w-full select-none rounded-md py-4 text-base font-bold transition disabled:opacity-50 ${
-            talking
-              ? "bg-destructive text-destructive-foreground"
-              : "bg-primary text-primary-foreground hover:bg-primary/90"
-          }`}
-          style={{ touchAction: "none" }}
-        >
-          {talking ? "🎙 KONUŞ · YAYINDA" : "🎙 BASILI TUT & KONUŞ"}
-        </button>
-        <p className="mt-2 text-[11px] text-muted-foreground">
-          Basınca hışırtı, bırakınca “dı-lı-lı” ve kapanış hışırtısı. Sesin radyoyu dinleyen
-          yolculara gider; yolcu konuşurken yalnızca sen duyarsın. Tek konuşma en fazla 30 saniye.
-        </p>
-        {micErr && <p className="mt-2 text-xs text-destructive">{micErr}</p>}
-      </div>
-
-      {!talkOnly && (
-        <div className="grid grid-cols-3 gap-2 mt-3">
-          <button
-            onClick={prev}
-            disabled={tracks.length === 0}
-            className="py-2.5 rounded-md border border-border font-semibold hover:bg-muted/50 disabled:opacity-40"
-          >
-            ⏮ Önceki
-          </button>
-          <button
-            onClick={toggle}
-            disabled={tracks.length === 0}
-            className="py-2.5 rounded-md bg-primary text-primary-foreground font-bold hover:bg-primary/90 disabled:opacity-40"
-          >
-            {playing ? "⏸ Duraklat" : "▶ Çal"}
-          </button>
-          <button
-            onClick={next}
-            disabled={tracks.length === 0}
-            className="py-2.5 rounded-md border border-border font-semibold hover:bg-muted/50 disabled:opacity-40"
-          >
-            ⏭ Sonraki
-          </button>
-        </div>
-      )}
-
-      <div className="flex items-center gap-3 mt-4">
-        <span className="hud-label">Ses</span>
-        <input
-          type="range"
-          min={0}
-          max={1}
-          step={0.01}
-          value={volume}
-          onChange={(e) => setVolume(Number(e.target.value))}
-          className="flex-1 accent-primary"
-          aria-label="Yayın ses seviyesi"
-        />
-        <span className="text-xs font-mono w-10 text-right">{Math.round(volume * 100)}%</span>
-      </div>
-
-      <label className="flex items-center gap-2 mt-3 text-xs text-muted-foreground cursor-pointer">
-        <input
-          type="checkbox"
-          checked={monitor}
-          onChange={(e) => setMonitor(e.target.checked)}
-          className="w-4 h-4 accent-primary"
-        />
-        Müziği kendi telefonumdan da duy
-      </label>
-
-      <div className="mt-4 rounded-md border border-border p-3">
-        <div className="flex items-center justify-between mb-2">
-          <div className="hud-label">Yolcu İstekleri</div>
-          <span className="text-[11px] font-mono text-muted-foreground">{queue.length} SIRADA</span>
-        </div>
-        <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
-          <input
-            type="checkbox"
-            checked={autoRequests}
-            onChange={(e) => setAutoRequests(e.target.checked)}
-            className="w-4 h-4 accent-primary"
-          />
-          İstekler sırası gelince otomatik çalsın (anonslu)
-        </label>
-        {queue.length === 0 ? (
-          <div className="text-xs text-muted-foreground mt-2">
-            Yolcular radyo sekmesinden müzik gönderdiğinde burada sıraya girer.
-          </div>
-        ) : (
-          <div className="mt-2 flex flex-col gap-1 max-h-40 overflow-y-auto pr-1">
-            {queue.map((r) => (
-              <div
-                key={r.id}
-                className="flex items-center gap-2 px-3 py-2 rounded-md border border-border text-sm"
-              >
-                <div className="flex-1 min-w-0">
-                  <div className="truncate font-semibold">{r.title}</div>
-                  <div className="text-[11px] font-mono text-muted-foreground truncate">
-                    {riderLabel(r)}
-                    {resumeId === r.id && " · KALDIĞI YERDEN"}
-                  </div>
-                </div>
-                <button
-                  onClick={() => void playRequest(r)}
-                  className="px-2 py-1 rounded border border-border text-xs hover:bg-muted/50"
-                >
-                  ▶ Çal
-                </button>
-                <button
-                  onClick={() => consumeRequest(r)}
-                  className="px-2 py-1 rounded border border-border text-xs hover:bg-muted/50"
-                  aria-label="İsteği sil"
-                >
-                  ✕
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {tracks.length > 0 && (
-        <>
-          <div className="mt-4 flex items-center justify-between">
-            <div className="hud-label">Çalma Listesi (cihazda kayıtlı)</div>
+            <span>{listeningCount} dinliyor</span>
             <button
-              onClick={clearLibrary}
-              className="text-[11px] px-2 py-1 rounded border border-border hover:bg-muted/50"
+              type="button"
+              onClick={next}
+              disabled={!tracks.length}
+              className="min-h-6 disabled:opacity-40"
             >
-              Listeyi temizle
+              Sonraki ⏭
             </button>
           </div>
-          <div className="mt-2 flex flex-col gap-1 max-h-48 overflow-y-auto pr-1">
-            {tracks.map((t, i) => (
-              <div key={t.id} className="flex items-center gap-2">
-                <button
-                  onClick={() => void playIndex(i)}
-                  className={`flex-1 min-w-0 text-left px-3 py-2 rounded-md border text-sm truncate ${
-                    i === index ? "border-primary text-primary" : "border-border hover:bg-muted/40"
-                  }`}
-                >
-                  {i + 1}. {t.name}
-                </button>
-                <button
-                  onClick={() => removeTrack(t.id)}
-                  className="px-2 py-2 rounded border border-border text-xs hover:bg-muted/50"
-                  aria-label={`${t.name} parçasını listeden çıkar`}
-                >
-                  ✕
-                </button>
-              </div>
-            ))}
+        }
+      >
+        <div className="telsiz-body flex flex-col items-center px-5 pb-4 pt-3 text-center">
+          <div
+            role="status"
+            className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
+          >
+            Telsiz ·{" "}
+            {receiving
+              ? `${receiving} konuşuyor`
+              : talking
+                ? "Yolcular sizi dinliyor"
+                : openingTalk
+                  ? "Mikrofon açılıyor…"
+                  : "Hat hazır"}
           </div>
-        </>
-      )}
+          <div className="telsiz-ring relative mt-3 flex h-28 w-28 items-center justify-center">
+            <button
+              type="button"
+              disabled={!active || receiving !== null}
+              aria-pressed={talking}
+              aria-label="Basılı tut, yolculara seslen"
+              className={`telsiz-button flex h-24 w-24 select-none items-center justify-center rounded-full border-4 border-primary/30 bg-primary text-primary-foreground transition disabled:opacity-40 ${talking ? "ring-4 ring-live/40" : ""}`}
+              style={{ touchAction: "none" }}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                void startTalk();
+              }}
+              onPointerUp={stopTalk}
+              onPointerCancel={stopTalk}
+              onLostPointerCapture={stopTalk}
+              onContextMenu={(e) => e.preventDefault()}
+              onKeyDown={(e) => {
+                if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+                  e.preventDefault();
+                  void startTalk();
+                }
+              }}
+              onKeyUp={(e) => {
+                if (e.key === " " || e.key === "Enter") {
+                  e.preventDefault();
+                  stopTalk();
+                }
+              }}
+              onBlur={stopTalk}
+            >
+              <Mic className="h-9 w-9" />
+            </button>
+          </div>
+          <p className="mt-2 text-sm font-semibold">
+            {talking ? "Konuşun, bırakınca kapanır" : "Basılı tut, yolculara seslen"}
+          </p>
+          <button
+            type="button"
+            disabled={!active}
+            onClick={async () => {
+              if (hardwareReady) {
+                setHardwareReady(false);
+                stopTalk();
+              } else if (await enableTelsizListening()) setHardwareReady(true);
+            }}
+            className="min-h-8 text-[11px] font-semibold text-primary"
+          >
+            {!active
+              ? "Araç tuşları için seferi başlatın"
+              : hardwareReady
+                ? "Araç tuşları açık · kapat"
+                : "Dinlemeyi ve araç tuşlarını aç"}
+          </button>
+          <p className="text-[10px] text-muted-foreground">
+            {hardwareSignal
+              ? `Son sinyal: ${hardwareSignal}`
+              : hardwareReady
+                ? "Ahize / Play-Pause · bir bas aç, tekrar bas kapat"
+                : "Araç tuşları desteği telefona ve teybe bağlıdır"}
+          </p>
+          {(micErr || receiveBlocked) && (
+            <p role="alert" className="text-xs text-destructive">
+              {micErr ?? "Yolcu sesini duymak için dinlemeyi açın."}
+            </p>
+          )}
+        </div>
+      </PassengerRadio>
+      {libraryOpen && (
+        <section
+          className="radio-sheet"
+          aria-label="Müzik ve istekler"
+          onTouchStart={(e) => e.stopPropagation()}
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="font-bold">Müzik ve istekler</h2>
+            <button
+              type="button"
+              aria-label="Müzik listesini kapat"
+              onClick={() => setLibraryOpen(false)}
+              className="min-h-10 px-3 text-primary"
+            >
+              Kapat
+            </button>
+          </div>
+          <div className="radio-sheet-content">
+            <div className="mt-2 flex justify-center gap-2" aria-label="Radyo istasyonu">
+              {STATIONS.map((item) => (
+                <button
+                  type="button"
+                  key={item.id}
+                  aria-pressed={item.id === station}
+                  onClick={() => void switchStation(item.id)}
+                  className={`min-h-8 min-w-0 flex-1 rounded-full border px-2 text-[10px] font-bold ${item.id === station ? "border-primary text-primary" : "border-border text-muted-foreground"}`}
+                >
+                  {item.short}
+                </button>
+              ))}
+            </div>
+            {!talkOnly && (
+              <label className="block py-3 text-sm font-semibold">
+                Müzik dosyaları seç
+                <input
+                  type="file"
+                  accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus,.wma"
+                  multiple
+                  onChange={(e) => {
+                    onFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                  className="mt-2 w-full text-xs"
+                />
+              </label>
+            )}
+            <label className="flex items-center gap-2 py-3 text-sm">
+              <input
+                type="checkbox"
+                checked={monitor}
+                onChange={(e) => setMonitor(e.target.checked)}
+              />
+              Müziği telefonumdan da duy
+            </label>
+            <p className="text-xs text-muted-foreground">
+              {receivingCount} yolcuya ses ulaşıyor · {listeningCount} dinliyor
+            </p>
+            <div className="mt-4 border-t border-border py-3">
+              <div className="flex items-center justify-between mb-2">
+                <div className="hud-label">Yolcu İstekleri</div>
+                <span className="text-[11px] font-mono text-muted-foreground">
+                  {queue.length} SIRADA
+                </span>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoRequests}
+                  onChange={(e) => setAutoRequests(e.target.checked)}
+                  className="w-4 h-4 accent-primary"
+                />
+                İstekler sırası gelince otomatik çalsın (anonslu)
+              </label>
+              {queue.length === 0 ? (
+                <div className="text-xs text-muted-foreground mt-2">
+                  Yolcular radyo sekmesinden müzik gönderdiğinde burada sıraya girer.
+                </div>
+              ) : (
+                <div className="mt-2 flex flex-col gap-1 ">
+                  {queue.map((r) => (
+                    <div
+                      key={r.id}
+                      className="flex items-center gap-2 px-3 py-2 rounded-md border border-border text-sm"
+                    >
+                      <div className="flex-1 min-w-0">
+                        <div className="truncate font-semibold">{r.title}</div>
+                        <div className="text-[11px] font-mono text-muted-foreground truncate">
+                          {riderLabel(r)}
+                          {resumeId === r.id && " · KALDIĞI YERDEN"}
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => void playRequest(r)}
+                        className="px-2 py-1 rounded border border-border text-xs hover:bg-muted/50"
+                      >
+                        ▶ Çal
+                      </button>
+                      <button
+                        onClick={() => consumeRequest(r)}
+                        className="px-2 py-1 rounded border border-border text-xs hover:bg-muted/50"
+                        aria-label="İsteği sil"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
-      {err && <div className="mt-3 text-xs text-red-400">{err}</div>}
+            {tracks.length > 0 && (
+              <>
+                <div className="mt-4 flex items-center justify-between">
+                  <div className="hud-label">Çalma Listesi (cihazda kayıtlı)</div>
+                  <button
+                    onClick={clearLibrary}
+                    className="text-[11px] px-2 py-1 rounded border border-border hover:bg-muted/50"
+                  >
+                    Listeyi temizle
+                  </button>
+                </div>
+                <div className="mt-2 flex flex-col gap-1 ">
+                  {tracks.map((t, i) => (
+                    <div key={t.id} className="flex items-center gap-2">
+                      <button
+                        onClick={() => void playIndex(i)}
+                        className={`flex-1 min-w-0 text-left px-3 py-2 rounded-md border text-sm truncate ${
+                          i === index
+                            ? "border-primary text-primary"
+                            : "border-border hover:bg-muted/40"
+                        }`}
+                      >
+                        {i + 1}. {t.name}
+                      </button>
+                      <button
+                        onClick={() => removeTrack(t.id)}
+                        className="px-2 py-2 rounded border border-border text-xs hover:bg-muted/50"
+                        aria-label={`${t.name} parçasını listeden çıkar`}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

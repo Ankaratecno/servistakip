@@ -16,7 +16,8 @@ export interface Stop {
   linkedTo?: string[];
 }
 
-const KEY = "acrob-stops-v21";
+const KEY = "acrob-stops-v22";
+const LEGACY_KEY = "acrob-stops-v21";
 
 // Sabit güzergâh — duraklar + ELOKTROLAND fabrika, aradaki ROTA noktaları OSRM'in
 // yol takibi için ipucu görevi görür. `linkedTo` olan ROTA noktaları, bağlı
@@ -30,10 +31,11 @@ const SEED: Seed[] = [
   { id: "r2", name: "ROTA", lat: 39.9643, lng: 32.6355, kind: "waypoint", active: false },
   { id: "r3", name: "ROTA", lat: 39.96957, lng: 32.61275, kind: "waypoint", active: false },
   { id: "r4", name: "ROTA", lat: 39.981263, lng: 32.571191, kind: "waypoint", active: false },
-  { id: "r5", name: "ROTA", lat: 39.958, lng: 32.6214, kind: "waypoint" },
-  { id: "r6", name: "ROTA", lat: 39.9611, lng: 32.6035, kind: "waypoint" },
+  { id: "r5", name: "ROTA", lat: 39.958, lng: 32.6214, kind: "waypoint", linkedTo: ["pazar-sokak"] },
+  { id: "r6", name: "ROTA", lat: 39.9611, lng: 32.6035, kind: "waypoint", linkedTo: ["pazar-sokak"] },
   { id: "pazar-sokak", name: "Pazar Sokak", lat: 39.9651, lng: 32.5972, kind: "stop" },
-  { id: "r8", name: "ROTA", lat: 39.9651, lng: 32.5972, kind: "waypoint" },
+  { id: "r8", name: "ROTA", lat: 39.9729, lng: 32.5968, kind: "waypoint", linkedTo: ["pazar-sokak"] },
+  { id: "r-pazar-exit", name: "ROTA", lat: 39.9733, lng: 32.5936, kind: "waypoint", linkedTo: ["pazar-sokak"] },
   { id: "414-cadde", name: "414. Cadde", lat: 39.99583, lng: 32.57631, kind: "stop" },
   {
     id: "r10",
@@ -122,8 +124,11 @@ export function resolveRoute(all: Stop[], startId: string, skipped: Set<string>)
   const from = startIdx >= 0 ? all.slice(startIdx) : all;
   const present = new Set(from.map((s) => s.id));
   const off = (id: string) => skipped.has(id) || !present.has(id);
+  // 5–7 numaralı pasif noktalar yalnız Pazar deturu atlanıp 414'e gidilirken kullanılır.
+  const bypass = off("pazar-sokak") && !off("414-cadde");
+  const bypassIds = new Set(["r2", "r3", "r4"]);
   return from
-    .filter((s) => !skipped.has(s.id))
+    .filter((s) => bypass && bypassIds.has(s.id) ? true : !skipped.has(s.id))
     .filter((s) => !(s.linkedTo && s.linkedTo.length > 0 && s.linkedTo.every(off)))
     .map((s, i) => ({ ...s, order: i + 1 }));
 }
@@ -131,17 +136,37 @@ export function resolveRoute(all: Stop[], startId: string, skipped: Set<string>)
 export function getStops(): Stop[] {
   if (typeof window === "undefined") return DEFAULT_STOPS;
   try {
-    const raw = localStorage.getItem(KEY);
+    const current = localStorage.getItem(KEY);
+    const raw = current ?? localStorage.getItem(LEGACY_KEY);
     if (!raw) return DEFAULT_STOPS;
-    const parsed = JSON.parse(raw) as Stop[];
+    const parsed = (JSON.parse(raw) as Stop[]).sort((a, b) => a.order - b.order);
     // Eski kayıtlarda kind/active yoksa varsayılanları uygula
-    return parsed
+    const updated = parsed.map((s) => {
+      if (!current && ["r5", "r6", "r8", "r-pazar-exit"].includes(s.id)) {
+        const seed = DEFAULT_STOPS.find((point) => point.id === s.id);
+        return {
+          ...s,
+          linkedTo: ["pazar-sokak"],
+          ...(s.id === "r8" && seed ? { lat: seed.lat, lng: seed.lng } : {}),
+        };
+      }
+      return s;
+    });
+    // Mevcut durak düzenlemelerini kaybetmeden yeni noktayı Pazar çıkışına ekle.
+    if (!current && !updated.some((s) => s.id === "r-pazar-exit")) {
+      const idx = updated.findIndex((s) => s.id === "r8");
+      const exit = DEFAULT_STOPS.find((s) => s.id === "r-pazar-exit");
+      if (idx >= 0 && exit) updated.splice(idx + 1, 0, exit);
+    }
+    const result = updated
       .map((s) => ({
         ...s,
         kind: (s.kind ?? "stop") as StopKind,
         active: s.active !== false,
       }))
-      .sort((a, b) => a.order - b.order);
+      .map((s, i) => ({ ...s, order: i + 1 }));
+    if (!current) localStorage.setItem(KEY, JSON.stringify(result));
+    return result;
   } catch {
     return DEFAULT_STOPS;
   }

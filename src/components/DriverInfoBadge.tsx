@@ -25,7 +25,7 @@ export default function DriverInfoBadge() {
       </Button>
 
       {open && (
-        <div className="absolute right-0 top-14 w-60 rounded-md border border-primary/50 bg-card/95 p-4 text-primary shadow-xl backdrop-blur">
+        <div className="absolute left-1/2 top-14 w-[min(15rem,calc(100vw_-_1.5rem))] -translate-x-1/2 rounded-md border border-primary/50 bg-card/95 p-4 text-primary shadow-xl backdrop-blur">
           <div className="mb-3 border-b border-primary/30 pb-2 text-xs font-black uppercase">
             Şoför Bilgileri
           </div>

@@ -65,7 +65,7 @@ export default function DriverPush({
   }, [running, token, etas]);
   return (
     <section className="panel p-5" aria-label="Bildirim yönetimi">
-      <h2 className="hud-label mb-3">Web Push / Sabah Yoklaması</h2>
+      <h2 className="hud-label mb-3">Yolcu yoklaması</h2>
       {!token ? (
         <form
           className="flex flex-col gap-2"

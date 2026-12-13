@@ -20,12 +20,9 @@ import {
 } from "@/lib/map-style";
 import { requestMotionPermission, wheelAngleFromYaw, yawRate } from "@/lib/steering-gyro";
 import {
-  HAZARD_RADIUS_M,
-  pickSignal,
   signedAngle,
   steerAngle,
   upcomingTurn,
-  type Signal,
 } from "@/lib/turn-signal";
 import { DEFAULT_VEHICLE, type VehicleId } from "@/lib/vehicles";
 import { swapVehicle, vehicleBadge } from "@/components/map-vehicle";
@@ -80,7 +77,6 @@ const MIN_TURN_KMH = 3;
 /** Dururken GPS bu yarıçapın içinde oynarsa araç yerinden kıpırdamaz (metre). */
 const STILL_RADIUS_M = 8;
 /** Sinyal, sebebi geçtikten sonra bu kadar daha yanık kalır; tek konumda yanıp sönmez. */
-const SIGNAL_HOLD_MS = 2500;
 /** Direksiyon bu açıyı geçince şoför o yandaki dış aynaya bakar. */
 const LOOK_STEER_DEG = 65;
 
@@ -160,16 +156,11 @@ export default function MapView({
   const [following, setFollowing] = useState(true);
   const cockpitRef = useRef(false);
   const [cockpit, setCockpit] = useState(false);
-  const [shownSignal, setShownSignal] = useState<Signal>(null);
   const [steer, setSteer] = useState(0);
   /** Jiroskop çalışıyorsa direksiyonu o yönetir. */
   const gyroActiveRef = useRef(false);
   const speedMsRef = useRef(0);
   const [gyroOn, setGyroOn] = useState(false);
-  /** Şoför dönüşten önce o taraftaki aynaya kısa bir bakış atar. */
-  const [glance, setGlance] = useState<"left" | "right" | null>(null);
-  const glanceTimerRef = useRef<number | undefined>(undefined);
-  const prevSignalRef = useRef<Signal>(null);
   const tiltedRef = useRef(!flat);
   const [tilted, setTilted] = useState(!flat);
 
@@ -191,9 +182,8 @@ export default function MapView({
   const shownPosRef = useRef<LatLng | null>(null);
   const shownHeadingRef = useRef(0);
   const glideFrameRef = useRef(0);
-  /** Sinyal lambaları: son gelen GPS yönü ve yanık sinyalin sönme zamanı. */
+  /** Direksiyon açısı için son gelen GPS yönü. */
   const lastHeadingRef = useRef<number | null>(null);
-  const signalRef = useRef<{ value: Signal; until: number }>({ value: null, until: 0 });
 
   /** Takip sırasında her karede ölçüm yapılmasın diye harita yüksekliği saklanır. */
   const heightRef = useRef(0);
@@ -441,37 +431,16 @@ export default function MapView({
     const badge = busEl.querySelector<HTMLElement>(".map-bus-badge");
     if (badge) swapVehicle(badge, vehicle);
 
-    // Sinyaller: durakta dörtlü, yolda yaklaşan dönüşe göre sağ/sol.
+    // Sinyal lambası yok; yön değişimi yalnızca kokpit direksiyonunu çevirir.
     const headingDelta =
       heading !== null && lastHeadingRef.current !== null
         ? signedAngle(lastHeadingRef.current, heading)
         : null;
     if (heading !== null && !stopped) lastHeadingRef.current = heading;
     const routeTurn = upcomingTurn(routePathRef.current, busPosition);
-    const wanted = pickSignal({
-      nearStop: stopsRef.current.some(
-        (stop) => stop.kind !== "waypoint" && metersBetween(stop, busPosition) <= HAZARD_RADIUS_M,
-      ),
-      moving: !stopped,
-      routeTurn,
-      headingDelta,
-    });
     speedMsRef.current = stopped ? 0 : (busSpeedKmh ?? 0) / 3.6;
     if (!gyroActiveRef.current) setSteer(steerAngle(headingDelta, routeTurn, !stopped));
-    const nowMs = Date.now();
-    if (wanted) signalRef.current = { value: wanted, until: nowMs + SIGNAL_HOLD_MS };
-    else if (nowMs >= signalRef.current.until) signalRef.current = { value: null, until: 0 };
-    const signal = signalRef.current.value;
-    setShownSignal(signal);
-    if ((signal === "left" || signal === "right") && prevSignalRef.current !== signal) {
-      setGlance(signal);
-      window.clearTimeout(glanceTimerRef.current);
-      glanceTimerRef.current = window.setTimeout(() => setGlance(null), 1600);
-    }
-    prevSignalRef.current = signal;
-    badge?.classList.toggle("sig-left", signal === "left");
-    badge?.classList.toggle("sig-right", signal === "right");
-    badge?.classList.toggle("sig-hazard", signal === "hazard");
+    // Araç durunca (fren) arkadaki DUR lambası yanar; yavaşlarken yanmaz.
     // Dururken park farı, yolda normal far; siste ikisi de mavi tona döner.
     badge?.classList.toggle("is-parked", stopped);
     badge?.classList.toggle("is-fog", foggy);
@@ -654,13 +623,9 @@ export default function MapView({
     });
   };
 
-  // Sinyal ya da kırık direksiyon: o yana bakılır; direksiyon ±LOOK_STEER_DEG içine dönünce bakış biter.
+  // Kırık direksiyon: o yana bakılır; direksiyon ±LOOK_STEER_DEG içine dönünce bakış biter.
   const lookSide: "left" | "right" | null =
-    steer <= -LOOK_STEER_DEG || shownSignal === "left"
-      ? "left"
-      : steer >= LOOK_STEER_DEG || shownSignal === "right"
-        ? "right"
-        : null;
+    steer <= -LOOK_STEER_DEG ? "left" : steer >= LOOK_STEER_DEG ? "right" : null;
   return (
     <div className={`relative h-full w-full ${className}`}>
       {/* MapLibre kendi stiliyle kabı "relative" yapar; ölçüyü dış sarmalayıcı verir. */}
@@ -671,9 +636,7 @@ export default function MapView({
         <div className="pointer-events-none absolute inset-0 z-[400]" aria-hidden="true">
           <div className="cockpit-stage absolute inset-0 overflow-hidden">
             <div className="cockpit-headliner" />
-            <div
-              className={`cockpit-frame ${glance === "right" ? "is-glance-right" : glance === "left" ? "is-glance-left" : ""}`}
-            >
+            <div className="cockpit-frame">
               <img
                 src={cockpitUrl}
                 alt=""
@@ -684,19 +647,11 @@ export default function MapView({
               <div className="cockpit-wheel" style={{ transform: `rotate(${steer}deg)` }}>
                 <img src={cockpitUrl} alt="" draggable={false} />
               </div>
-              <CockpitGauges speedKmh={busSpeedKmh} signal={shownSignal} reversing={reversing} />
+              <CockpitGauges speedKmh={busSpeedKmh} reversing={reversing} />
             </div>
             {/* Şoför o tarafa bakınca dış ayna belirir; direksiyon toparlanınca çekilir. */}
-            <div className={`cockpit-mirror is-left ${lookSide === "left" ? "is-shown" : ""}`}>
-              <span
-                className={`cockpit-mirror-signal ${shownSignal === "left" || shownSignal === "hazard" ? "is-on" : ""}`}
-              />
-            </div>
-            <div className={`cockpit-mirror is-right ${lookSide === "right" ? "is-shown" : ""}`}>
-              <span
-                className={`cockpit-mirror-signal ${shownSignal === "right" || shownSignal === "hazard" ? "is-on" : ""}`}
-              />
-            </div>
+            <div className={`cockpit-mirror is-left ${lookSide === "left" ? "is-shown" : ""}`} />
+            <div className={`cockpit-mirror is-right ${lookSide === "right" ? "is-shown" : ""}`} />
           </div>
         </div>
       )}
@@ -772,18 +727,14 @@ export default function MapView({
 /** Kadran yuvalarına oturan net dijital göstergeler (resim koordinatları 1008×1681). */
 function CockpitGauges({
   speedKmh,
-  signal,
   reversing,
 }: {
   speedKmh: number | null;
-  signal: Signal;
   reversing: boolean;
 }) {
   const speed = isNum(speedKmh) ? Math.max(0, Math.round(speedKmh)) : 0;
   const rpm = rpmFor(isNum(speedKmh) ? speedKmh : 0, reversing);
   const gear = gearFor(isNum(speedKmh) ? speedKmh : 0, reversing);
-  const left = signal === "left" || signal === "hazard";
-  const right = signal === "right" || signal === "hazard";
   return (
     <>
       <div className="cockpit-gauge is-rpm">
@@ -810,24 +761,6 @@ function CockpitGauges({
             fill="#06080c"
             stroke="#1f2733"
             strokeWidth="2"
-          />
-          <path
-            d="M4 26 L26 8 L26 44 Z"
-            fill={left ? "#3dff7a" : "#1d2a22"}
-            className={left ? "cockpit-arrow-on" : ""}
-          />
-          <path
-            d="M82 26 L60 8 L60 44 Z"
-            fill={right ? "#3dff7a" : "#1d2a22"}
-            className={right ? "cockpit-arrow-on" : ""}
-          />
-          <path
-            d="M43 12 L54 36 L32 36 Z"
-            fill="none"
-            stroke={signal === "hazard" ? "#ff3b30" : "#3a2a2a"}
-            strokeWidth="3"
-            strokeLinejoin="round"
-            className={signal === "hazard" ? "cockpit-arrow-on" : ""}
           />
           <text
             x="43"

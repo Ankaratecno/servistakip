@@ -50,7 +50,8 @@ function playAbsentAlert() {
 import type { RadioStatePayload } from "@/lib/radio";
 import type { RadioAckPayload, RadioRequestPayload } from "@/lib/radio";
 import { ingestSongPacket } from "@/lib/song-request";
-import { groupRiders, upsertRider, type PresencePayload, type Rider } from "@/lib/riders";
+import { groupRiders, toRoster, upsertRider, type PresencePayload, type Rider } from "@/lib/riders";
+import type { RosterPayload } from "@/lib/telsiz-codes";
 import {
   mergeBoard,
   type GuessBoardPayload,
@@ -526,6 +527,21 @@ function DriverApp({
     setResumeHandled(true);
     void clearResume();
   };
+
+  // Yolculara kadro yayını: her yolcu diğerlerinin telsiz kodlarını görür ve onları arayabilir.
+  useEffect(() => {
+    const entries = toRoster(riders);
+    connectionsRef.current.forEach((c) => {
+      try {
+        if (!c.open) return;
+        const you = riders.find((r) => r.peerId === c.peer)?.code ?? null;
+        const payload: RosterPayload = { type: "roster", you, entries, ts: Date.now() };
+        c.send(payload);
+      } catch {
+        /* ignore */
+      }
+    });
+  }, [riders]);
 
   const routePayload = () => ({ type: "route" as const, stops: stopsRef.current, ts: Date.now() });
 

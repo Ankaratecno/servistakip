@@ -287,10 +287,11 @@ Deno.serve(async (request) => {
             ? {
                 title: evening ? "Akşam serviste misiniz?" : "Sabah serviste misiniz?",
                 body: evening
-                  ? "Bugün 18:00 servisi için cevabınızı bildirimden siteyi açarak verin."
-                  : "Yarın sabah için cevabınızı bildirimden siteyi açarak verin.",
+                  ? "Bugün 18:00 servisi için aşağıdaki butondan cevap verin."
+                  : "Yarın sabah için aşağıdaki butondan cevap verin.",
                 url,
                 tag: eventKey,
+                attendance: true,
               }
             : data.kind === "departure"
               ? {

@@ -5,6 +5,7 @@ import type { DataConnection, MediaConnection } from "peerjs";
 import { sharedAudioContext } from "@/lib/audio-context";
 import { DRIVER_PEER_ID } from "@/lib/service-config";
 import { openTelsizMicrophone, telsizCue, TELSIZ_MAX_MS } from "@/lib/telsiz";
+import { callLabel, DRIVER_CODE, type RosterPayload } from "@/lib/telsiz-codes";
 
 export default function PassengerTelsiz({
   peerRef,
@@ -15,6 +16,9 @@ export default function PassengerTelsiz({
   stopName = "",
   radioOn,
   onTalking,
+  meterInput,
+  roster = null,
+  incomingFrom = null,
 }: {
   peerRef: React.MutableRefObject<Peer | null>;
   connRef: React.MutableRefObject<DataConnection | null>;
@@ -27,7 +31,21 @@ export default function PassengerTelsiz({
   radioOn: boolean;
   /** Mandal açıkken true: yolcunun kendi radyosu yankı yapmasın diye susturulur. */
   onTalking?: (on: boolean) => void;
+  /** Ses çubuklarının girişi: yolcu konuşurken kendi telsiz sesi de çizilir. */
+  meterInput?: () => AudioNode | null;
+  /** Şoförün yayınladığı kadro: diğer yolcuların telsiz kodları. */
+  roster?: RosterPayload | null;
+  /** Özel kanaldan şu an konuşan kişi (ör. "0602 · Ayşe"). */
+  incomingFrom?: string | null;
 }) {
+  // null: genel kanal (şoför ve bütün servis); dolu: o yolcunun peer kimliği.
+  const [target, setTarget] = useState<string | null>(null);
+  const others = (roster?.entries ?? []).filter((e) => e.code !== roster?.you);
+  const targetEntry = others.find((e) => e.peerId === target) ?? null;
+  useEffect(() => {
+    if (target && !targetEntry) setTarget(null);
+  }, [target, targetEntry]);
+  const myCallSign = roster?.you ? `${roster.you}${name ? ` · ${name}` : ""}` : label;
   const [state, setState] = useState<"idle" | "opening" | "talking">("idle");
   const [message, setMessage] = useState<string | null>(null);
   const active = useRef<AbortController | null>(null);
@@ -37,6 +55,28 @@ export default function PassengerTelsiz({
   const wasTalking = useRef(false);
 
   const stop = () => {
+    // Özel kanalda kapanış "dı-lı-lı" sesi karşı yolcuya da gider; çağrı biraz sonra kapanır.
+    const dest = destinationRef.current;
+    const pending = callRef.current;
+    if (wasTalking.current && dest && pending?.metadata?.type === "telsiz-private") {
+      const ctx = sharedAudioContext();
+      if (ctx) telsizCue(ctx, dest, true);
+      callRef.current = null;
+      active.current?.abort();
+      active.current = null;
+      destinationRef.current = null;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = null;
+      if (ctx) telsizCue(ctx, ctx.destination, true);
+      wasTalking.current = false;
+      setState("idle");
+      window.setTimeout(() => {
+        pending.close();
+        dest.stream.getTracks().forEach((track) => track.stop());
+        dest.disconnect();
+      }, 450);
+      return;
+    }
     active.current?.abort();
     active.current = null;
     const call = callRef.current;
@@ -116,6 +156,38 @@ export default function PassengerTelsiz({
       destinationRef.current = destination;
       await openTelsizMicrophone(ctx, destination, controller.signal);
       if (controller.signal.aborted) return;
+      const meter = meterInput?.();
+      if (meter) {
+        // Hoparlöre değil yalnız çubuklara gider; destination kapanınca bağlantı da düşer.
+        const tap = ctx.createMediaStreamSource(destination.stream);
+        tap.connect(meter);
+        controller.signal.addEventListener("abort", () => tap.disconnect(), { once: true });
+      }
+      if (targetEntry) {
+        // Yolcudan yolcuya özel kanal: doğrudan karşı yolcunun telefonuna gider.
+        const priv = peer.call(targetEntry.peerId, destination.stream, {
+          metadata: { type: "telsiz-private", from: myCallSign.slice(0, 60) },
+        });
+        if (!priv) throw new Error("Çağrı kurulamadı");
+        callRef.current = priv;
+        const fail = () => {
+          if (callRef.current !== priv) return;
+          stop();
+          setMessage(`${targetEntry.code} ile bağlantı kesildi. Tekrar deneyebilirsin.`);
+        };
+        priv.on("close", fail);
+        priv.on("error", fail);
+        wasTalking.current = true;
+        setState("talking");
+        telsizCue(ctx, ctx.destination);
+        // Karşı tarafa da açılış mandalı gider.
+        telsizCue(ctx, destination);
+        timerRef.current = setTimeout(() => {
+          stop();
+          setMessage("30 saniye doldu. Yeniden basarak konuşabilirsin.");
+        }, TELSIZ_MAX_MS);
+        return;
+      }
       const call = peer.call(DRIVER_PEER_ID, destination.stream, {
         metadata: {
           type: "telsiz",
@@ -155,7 +227,9 @@ export default function PassengerTelsiz({
   const statusText = !connected
     ? "Şoför bağlı değil"
     : talking
-      ? "Şoför sizi dinliyor"
+      ? targetEntry
+        ? `${targetEntry.code} sizi dinliyor`
+        : "Şoför sizi dinliyor"
       : state === "opening"
         ? "Hat açılıyor…"
         : "Hat hazır";
@@ -174,6 +248,33 @@ export default function PassengerTelsiz({
         Telsiz · {statusText}
       </div>
 
+      {incomingFrom && (
+        <p role="status" className="mt-2 rounded-md bg-live/15 px-2 py-1 text-xs font-semibold text-live">
+          Özel kanal · {incomingFrom} konuşuyor
+        </p>
+      )}
+
+      <label className="mt-3 flex w-full max-w-xs flex-col gap-1 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+        Telsiz kanalı
+        <select
+          aria-label="Telsiz kanalı"
+          value={target ?? ""}
+          disabled={state !== "idle"}
+          onChange={(e) => setTarget(e.target.value || null)}
+          className="rounded-md border border-border bg-background px-2 py-2 text-sm font-medium normal-case tracking-normal text-foreground"
+        >
+          <option value="">{DRIVER_CODE} · Genel servis (şoför ve herkes)</option>
+          {others.map((e) => (
+            <option key={e.peerId} value={e.peerId}>
+              {callLabel(e)} · özel
+            </option>
+          ))}
+        </select>
+        {roster?.you && (
+          <span className="normal-case tracking-normal">Senin kodun: {roster.you}</span>
+        )}
+      </label>
+
       <div className="telsiz-ring relative mt-3 flex h-28 w-28 items-center justify-center">
         {talking && (
           <>
@@ -188,7 +289,7 @@ export default function PassengerTelsiz({
           type="button"
           disabled={!connected}
           aria-pressed={talking}
-          aria-label="Basılı tut, şoföre seslen"
+          aria-label={targetEntry ? `Basılı tut, ${targetEntry.code} ile konuş` : "Basılı tut, şoföre seslen"}
           className={`telsiz-button relative flex h-24 w-24 select-none items-center justify-center rounded-full border-4 shadow-[0_10px_30px_oklch(0_0_0/0.5)] transition-transform duration-100 disabled:opacity-40 ${
             talking
               ? "scale-95 border-live/40 bg-live text-live-foreground"
@@ -224,7 +325,11 @@ export default function PassengerTelsiz({
       </div>
 
       <p className="mt-2 text-sm font-semibold">
-        {talking ? "Konuşun, bırakınca kapanır" : "Basılı tut, şoföre seslen"}
+        {talking
+          ? "Konuşun, bırakınca kapanır"
+          : targetEntry
+            ? `Basılı tut, ${callLabel(targetEntry)} ile konuş`
+            : "Basılı tut, şoföre seslen"}
       </p>
       {message ? (
         <p role="alert" className="mt-0.5 text-xs text-destructive">
@@ -232,7 +337,9 @@ export default function PassengerTelsiz({
         </p>
       ) : (
         <p className="mt-0.5 text-xs text-muted-foreground">
-          {radioOn
+          {targetEntry
+            ? "Özel konuşma: yalnız bu yolcu duyar · en fazla 30 saniye"
+            : radioOn
             ? "Sesinizi bütün servis duyar · en fazla 30 saniye"
             : "Şoförün cevabını duymak için yukarıdan sesi açın"}
         </p>

@@ -27,10 +27,27 @@ function worker() {
       },
     },
   };
-  runInNewContext(readFileSync("public/sw.js", "utf8"), { self, URL });
+  runInNewContext(readFileSync("public/sw.js", "utf8"), { self, URL, caches: {} });
   return { handlers, notifications, opened };
 }
 describe("gerçek push servis çalışanı", () => {
+  it("yoklama bildirimine Servisteyim / Gelmeyeceğim butonlarını ve logoyu koyar", async () => {
+    const w = worker();
+    let done: Promise<unknown> | undefined;
+    w.handlers["push"]!({
+      data: { json: () => ({ title: "Akşam serviste misiniz?", attendance: true }) },
+      waitUntil: (p: Promise<unknown>) => {
+        done = p;
+      },
+    });
+    await done;
+    const opts = w.notifications[0]!.options as unknown as {
+      actions: { action: string; title: string }[];
+      icon: string;
+    };
+    expect(opts.actions.map((a) => a.title)).toEqual(["Servisteyim", "Gelmeyeceğim"]);
+    expect(opts.icon).toBe("/servistakip/icon-192.png");
+  });
   it("push mesajını bildirim olarak gösterir ve dış bağlantıyı engeller", async () => {
     const w = worker();
     let done: Promise<unknown> | undefined;

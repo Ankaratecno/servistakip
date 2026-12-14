@@ -61,9 +61,10 @@ import { setNowPlaying, setPlaybackState } from "@/lib/media-session";
 import type { MediaConnection } from "peerjs";
 import DataSheet from "@/components/DataSheet";
 import DriverInfoBadge from "@/components/DriverInfoBadge";
-import { TELSIZ_MAX_MS, type TelsizSpeakerPayload } from "@/lib/telsiz";
+import { TELSIZ_MAX_MS, telsizCue, type TelsizSpeakerPayload } from "@/lib/telsiz";
 import { MAX_SONG_BYTES, sendSong, type SongAckPayload } from "@/lib/song-request";
 import PassengerTelsiz from "@/components/PassengerTelsiz";
+import type { RosterPayload } from "@/lib/telsiz-codes";
 import { applyDelta } from "@/lib/journey-log";
 import type { DayLog, JourneyDeltaPayload, JourneyPayload } from "@/lib/journey-log";
 
@@ -254,7 +255,26 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
   // Gelen ses akışı: <audio> henüz DOM'da olmasa bile saklanır, mount olunca bağlanır.
   const radioStreamRef = useRef<MediaStream | null>(null);
   const radioMeterRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  /** Çubukların ortak girişi: radyo yayını, şoförün özel sesi ve yolcunun kendi sesi. */
+  const meterInRef = useRef<GainNode | null>(null);
+  const [voiceBars, setVoiceBars] = useState(false);
+  const getMeterInput = (): GainNode | null => {
+    const ctx = sharedAudioContext();
+    if (!ctx) return null;
+    if (!meterInRef.current || meterInRef.current.context !== ctx) {
+      const meter = ctx.createAnalyser();
+      meter.fftSize = 128;
+      meter.smoothingTimeConstant = 0.7;
+      const input = ctx.createGain();
+      input.connect(meter);
+      meterInRef.current = input;
+      setRadioAnalyser(meter);
+    }
+    return meterInRef.current;
+  };
   const [radioAnalyser, setRadioAnalyser] = useState<AnalyserNode | null>(null);
+  const [roster, setRoster] = useState<RosterPayload | null>(null);
+  const [privateFrom, setPrivateFrom] = useState<string | null>(null);
   // Yolcu telsizde konuşurken kendi sesi yayından geri gelir; yankı olmasın diye radyosu susar.
   const selfTalkingRef = useRef(false);
   const [radioStreamOk, setRadioStreamOk] = useState(false);
@@ -488,6 +508,10 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
           }
           return;
         }
+        if ((p as { type?: string })?.type === "roster") {
+          setRoster(p as unknown as RosterPayload);
+          return;
+        }
         if (p?.type === "song-ack") {
           const ack = p as SongAckPayload;
           setSongPct(null);
@@ -591,6 +615,8 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
           /* ignore */
         }
         // Tarayıcılar uzak sesi yalnız Web Audio'ya bağlanınca susturur; sessiz bir oynatıcı da tutulur.
+        const fromLabel = (call.metadata as { from?: string } | undefined)?.from;
+        setPrivateFrom(typeof fromLabel === "string" ? fromLabel.slice(0, 60) : "Kaptan (0600)");
         const holder = new Audio();
         holder.muted = true;
         holder.setAttribute("playsinline", "");
@@ -602,12 +628,23 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
             if (!ctx) throw new Error("ses yok");
             node = ctx.createMediaStreamSource(stream);
             node.connect(ctx.destination);
+            const meterIn = getMeterInput();
+            if (meterIn) node.connect(meterIn);
+            setVoiceBars(true);
           } catch {
             holder.muted = false;
           }
           void holder.play().catch(() => undefined);
         });
+        let closed = false;
         const done = () => {
+          if (closed) return;
+          closed = true;
+          setVoiceBars(false);
+          setPrivateFrom(null);
+          // Özel konuşma bitince genel kanaldaki gibi "dı-lı-lı" kapanış sesi çalar.
+          const cueCtx = sharedAudioContext();
+          if (node && cueCtx) telsizCue(cueCtx, cueCtx.destination, true);
           node?.disconnect();
           node = null;
           holder.pause();
@@ -641,12 +678,9 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
           if (ctx) {
             radioMeterRef.current?.disconnect();
             const source = ctx.createMediaStreamSource(stream);
-            const meter = ctx.createAnalyser();
-            meter.fftSize = 128;
-            meter.smoothingTimeConstant = 0.7;
-            source.connect(meter);
+            const meterIn = getMeterInput();
+            if (meterIn) source.connect(meterIn);
             radioMeterRef.current = source;
-            setRadioAnalyser(meter);
           }
         } catch {
           /* ölçüm yoksa hazır animasyon oynar */
@@ -1107,13 +1141,15 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
       songPct={songPct}
       songMsg={songMsg}
       analyser={radioAnalyser}
-      barsOn={radioOn && radioStreamOk}
+      barsOn={(radioOn && radioStreamOk) || voiceBars}
     >
       <PassengerTelsiz
         onTalking={(on) => {
           selfTalkingRef.current = on;
           applyRadioVolume();
+          setVoiceBars(on);
         }}
+        meterInput={getMeterInput}
         peerRef={peerRef}
         connRef={connRef}
         connected={status === "connected"}
@@ -1121,6 +1157,8 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
         name={riderName.trim()}
         stopName={selectedStop?.name ?? ""}
         radioOn={radioOn}
+        roster={roster}
+        incomingFrom={privateFrom}
       />
     </PassengerRadio>
   );

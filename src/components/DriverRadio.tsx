@@ -106,6 +106,8 @@ export default function DriverRadio({
   const stepTelsizChannel = (step: 1 | -1 = 1) =>
     setTargetPeer(stepChannel(channelsRef.current, targetRef.current, step).peerId);
   const privateOutRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  /** Ses çubuklarının girişi: yayın, özel kanal ve gelen yolcu sesi buraya da bağlanır. */
+  const meterInRef = useRef<GainNode | null>(null);
   const privateCallRef = useRef<MediaConnection | null>(null);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -227,7 +229,10 @@ export default function DriverRadio({
         const meter = ctx.createAnalyser();
         meter.fftSize = 128;
         meter.smoothingTimeConstant = 0.7;
-        ctx.createMediaStreamSource(dest.stream).connect(meter);
+        const meterIn = ctx.createGain();
+        meterIn.connect(meter);
+        meterInRef.current = meterIn;
+        ctx.createMediaStreamSource(dest.stream).connect(meterIn);
         setAnalyser(meter);
       } catch {
         /* ölçüm yoksa hazır animasyon oynar */
@@ -385,7 +390,11 @@ export default function DriverRadio({
     talkingRef.current = false;
     onSpeaker?.({ type: "telsiz-speaker", who: null, ts: Date.now() });
     const ctx = ctxRef.current;
-    if (ctx && gainRef.current && !wasPrivate) telsizCue(ctx, gainRef.current, true);
+    if (ctx && gainRef.current) {
+      // Özel kanalda kapanış bipini yolcu kendi cihazında çalar; şoför de kendi hoparlöründe duyar.
+      if (wasPrivate) telsizCue(ctx, ctx.destination, true);
+      else telsizCue(ctx, gainRef.current, true);
+    }
     duckTimerRef.current = window.setTimeout(() => {
       duckTimerRef.current = null;
       if (!incomingRef.current && !talkAbortRef.current) duck(false);
@@ -410,6 +419,8 @@ export default function DriverRadio({
         privateOutRef.current = out;
         await openTelsizMicrophone(ctx, out, controller.signal);
         if (controller.signal.aborted) return;
+        // Özel konuşmada da çubuklar şoförün gerçek sesiyle dalgalanır.
+        if (meterInRef.current) ctx.createMediaStreamSource(out.stream).connect(meterInRef.current);
         privateCallRef.current =
           peer.call(target, out.stream, { metadata: { type: "telsiz-private" } }) ?? null;
         telsizCue(ctx, out);
@@ -454,6 +465,7 @@ export default function DriverRadio({
       // Yolcu sesi bütün servise duyurulur; şoför o yolcuyu özel kanala aldıysa yalnız şoför duyar.
       const isPublic = riderSpeechIsPublic(targetRef.current, call.peer);
       let mix: MediaStreamAudioSourceNode | null = null;
+      let meterTap: MediaStreamAudioSourceNode | null = null;
       let player: HTMLAudioElement | null = null;
       let heard = false;
       let done = false;
@@ -478,12 +490,18 @@ export default function DriverRadio({
         audioContext?.removeEventListener("statechange", audioStateChanged);
         mix?.disconnect();
         mix = null;
+        meterTap?.disconnect();
+        meterTap = null;
         call.close();
         setReceiving(null);
         if (heard) onSpeaker?.({ type: "telsiz-speaker", who: null, ts: Date.now() });
         setReceiveBlocked(false);
         const ctx = ctxRef.current;
-        if (heard && ctx?.state === "running") telsizCue(ctx, ctx.destination, true);
+        if (heard && ctx?.state === "running") {
+          telsizCue(ctx, ctx.destination, true);
+          // Genel kanalda diğer yolcular da kapanış "dı-lı-lı" sesini duyar.
+          if (isPublic && destRef.current) telsizCue(ctx, destRef.current, true);
+        }
         if (!talkAbortRef.current) duck(false);
       };
       const timeout = window.setTimeout(end, TELSIZ_MAX_MS + 8000);
@@ -507,7 +525,14 @@ export default function DriverRadio({
           heard = true;
           telsizCue(ctx, ctx.destination);
           duck(true);
+          // Çubuklar konuşan yolcunun gerçek sesiyle dalgalanır (özel kanalda da).
+          if (meterInRef.current && !isPublic) {
+            meterTap = ctx.createMediaStreamSource(stream);
+            meterTap.connect(meterInRef.current);
+          }
           if (isPublic && destRef.current) {
+            // Diğer yolculara açılış mandalı ve cızırtısı da gider.
+            telsizCue(ctx, destRef.current);
             // Ses yukarıdaki oynatıcıya da bağlı olduğu için Web Audio'da sessiz kalmaz.
             mix = ctx.createMediaStreamSource(stream);
             mix.connect(destRef.current);

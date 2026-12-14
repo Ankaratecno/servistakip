@@ -5,6 +5,7 @@ import {
   ownerToken,
   pushRequest,
   rememberEnrolledStop,
+  rememberPushOwner,
 } from "@/lib/web-push";
 import { attendanceTarget } from "../../deployment/servistakip-push/rules";
 
@@ -38,7 +39,10 @@ export function usePassengerPush(
 
   // Daha önce açılmış kayıt sayfa yenilenince de açık görünür.
   useEffect(() => {
-    setEnabled(enrolledStopId() !== null);
+    const on = enrolledStopId() !== null;
+    setEnabled(on);
+    // Önceden kayıt olmuş cihazlarda bildirim butonları da çalışsın.
+    if (on) void rememberPushOwner();
   }, []);
 
   // Durak değişince kayıt yeni durağa taşınır; yolcunun yeniden zile basması gerekmez.

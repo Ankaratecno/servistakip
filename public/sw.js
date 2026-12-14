@@ -3,7 +3,9 @@
  * sayfa gezinmeleri "önce ağ, olmazsa önbellek" mantığıyla servis edilir.
  * Statik dosyalar (js/css/font/görsel) önbellekten hızlı döner, arka planda tazelenir.
  */
-const CACHE = "acrob-shell-v3";
+const CACHE = "acrob-shell-v4";
+// Bildirim butonlarının kullandığı cihaz anahtarı; önbellek temizliğinde silinmez.
+const META = "acrob-push-meta";
 const BASE = new URL("./", self.registration.scope).pathname;
 const SHELL = [BASE, `${BASE}manifest.webmanifest`, `${BASE}favicon.ico`, `${BASE}icon-192.png`];
 
@@ -21,7 +23,9 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) =>
+        Promise.all(keys.filter((k) => k !== CACHE && k !== META).map((k) => caches.delete(k))),
+      )
       .then(() => self.clients.claim()),
   );
 });
@@ -97,13 +101,62 @@ self.addEventListener("push", (event) => {
       {
         body: typeof data.body === "string" ? data.body.slice(0, 500) : "",
         tag: typeof data.tag === "string" ? data.tag : "servistakip",
-        data: { url },
+        icon: `${BASE}icon-192.png`,
+        badge: `${BASE}icon-192.png`,
+        data: { url, attendance: data.attendance === true },
+        ...(data.attendance === true
+          ? {
+              requireInteraction: true,
+              actions: [
+                { action: "coming", title: "Servisteyim" },
+                { action: "skip", title: "Gelmeyeceğim" },
+              ],
+            }
+          : {}),
       },
     ),
   );
 });
+async function answerAttendance(status) {
+  const cache = await caches.open(META);
+  const hit = await cache.match(`${BASE}__push-owner`);
+  if (!hit) throw new Error("no-owner");
+  const meta = await hit.json();
+  const res = await fetch(meta.api, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: meta.apikey },
+    body: JSON.stringify({ action: "attendance", token: meta.token, status }),
+  });
+  if (!res.ok) throw new Error("failed");
+}
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
+  const action = event.action;
+  if (action === "coming" || action === "skip") {
+    event.waitUntil(
+      answerAttendance(action)
+        .then(() =>
+          self.registration.showNotification("Servis Takip", {
+            body:
+              action === "coming"
+                ? "Şoföre iletildi: servistesiniz."
+                : "Şoföre iletildi: gelmeyeceksiniz.",
+            tag: "servistakip-answer",
+            icon: `${BASE}icon-192.png`,
+            badge: `${BASE}icon-192.png`,
+          }),
+        )
+        .catch(() =>
+          self.registration.showNotification("Servis Takip", {
+            body: "Cevap gönderilemedi. Uygulamayı açıp haritadan cevaplayın.",
+            tag: "servistakip-answer",
+            icon: `${BASE}icon-192.png`,
+            data: { url: self.registration.scope },
+          }),
+        ),
+    );
+    return;
+  }
   event.waitUntil(
     (async () => {
       const scope = new URL(self.registration.scope);

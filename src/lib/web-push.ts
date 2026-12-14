@@ -46,6 +46,21 @@ export async function pushRequest(
   if (!response.ok) throw new Error(result.error ?? "Bildirim hizmeti henüz hazır değil.");
   return result;
 }
+/** Bildirimdeki "Servisteyim / Gelmeyeceğim" butonları için cihaz anahtarını servis çalışanına bırakır. */
+export async function rememberPushOwner() {
+  try {
+    if (typeof caches === "undefined") return;
+    const cache = await caches.open("acrob-push-meta");
+    await cache.put(
+      `${import.meta.env.BASE_URL}__push-owner`,
+      new Response(JSON.stringify({ api: API, apikey: PUBLIC_KEY, token: ownerToken() }), {
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+  } catch {
+    /* butonlar çalışmazsa bildirim yine uygulamayı açar */
+  }
+}
 export function ownerToken(): string {
   let token = localStorage.getItem(TOKEN_KEY);
   if (!token) {
@@ -101,6 +116,7 @@ export async function enableWebPush(stop: { id: string; name: string }, riderNam
     riderName,
     siteUrl: new URL(import.meta.env.BASE_URL, location.origin).href,
   });
+  await rememberPushOwner();
 }
 export async function driverPushLogin(email: string, password: string): Promise<string> {
   const response = await fetch(`${PROJECT_URL}/auth/v1/token?grant_type=password`, {

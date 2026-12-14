@@ -17,11 +17,14 @@ export function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
   // Vite geliştirme sunucusunda SW modül grafiğini bozabilir → sadece derlemede
   if (import.meta.env.DEV) return;
-  window.addEventListener("load", () => {
+  const register = () => {
     navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {
       /* çevrimdışı kabuk yoksa uygulama yine de çalışır */
     });
-  });
+  };
+  // React efekti sayfa yüklendikten sonra çalışabilir; o durumda "load" bir daha gelmez.
+  if (document.readyState === "complete") register();
+  else window.addEventListener("load", register, { once: true });
 }
 
 export function saveLastKnown(state: LastKnownState) {

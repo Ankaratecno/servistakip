@@ -8,6 +8,8 @@ import {
   departureBody,
   reminderAllowed,
   tomorrowTurkey,
+  travelAvgKmh,
+  travelPlausible,
   turkeyDate,
 } from "./rules.ts";
 const origins = [
@@ -52,6 +54,16 @@ const inputSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("disable"), token: tokenSchema }),
   z.object({ action: z.literal("authorize") }),
   z.object({ action: z.literal("attendance-list") }),
+  // Herkese açık: yalnız durak arası ortalamalar döner, kişisel veri içermez.
+  z.object({ action: z.literal("travel-stats") }),
+  z.object({
+    action: z.literal("travel-record"),
+    tripId: z.uuid(),
+    fromStopId: text,
+    toStopId: text,
+    seconds: z.number().finite().min(1).max(86400),
+    distanceM: z.number().finite().min(0).max(1000000),
+  }),
   z.object({
     action: z.literal("nightly"),
     period: z.enum(["morning", "evening"]).optional(),
@@ -114,6 +126,11 @@ Deno.serve(async (request) => {
       { auth: { persistSession: false } },
     );
     const now = new Date();
+    if (data.action === "travel-stats") {
+      const result = await db.rpc("servis_travel_stats");
+      if (result.error) throw result.error;
+      return reply({ stats: result.data ?? [] });
+    }
     // Sahiplik anahtarı sadece yolcunun kendi aboneliğine erişim verir.
     if (data.action === "subscribe" || data.action === "attendance" || data.action === "disable") {
       const ownerHash = await hash(data.token);
@@ -204,6 +221,27 @@ Deno.serve(async (request) => {
       if (role.error) throw role.error;
       if (!role.data) return reply({ error: "Bu hesabın bildirim gönderme yetkisi yok." }, 403);
       if (data.action === "authorize") return reply({ ok: true });
+      if (data.action === "travel-record") {
+        const seconds = Math.round(data.seconds);
+        const distanceM = Math.round(data.distanceM);
+        if (data.fromStopId === data.toStopId || !travelPlausible(seconds, distanceM))
+          return reply({ error: "Durak geçişi öğrenmeye uygun değil." }, 400);
+        // Aynı seferde aynı durak arası yalnız bir kez sayılır.
+        const result = await db.from("durak_gecisleri").upsert(
+          {
+            trip_id: data.tripId,
+            ride_date: turkeyDate(now),
+            from_stop: data.fromStopId,
+            to_stop: data.toStopId,
+            seconds,
+            distance_m: distanceM,
+            avg_kmh: travelAvgKmh(seconds, distanceM),
+          },
+          { onConflict: "trip_id,from_stop,to_stop", ignoreDuplicates: true },
+        );
+        if (result.error) throw result.error;
+        return reply({ ok: true });
+      }
       if (data.action === "attendance-list") {
         const result = await db
           .from("ride_attendance")

@@ -1,5 +1,11 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { canReceiveTelsiz, openTelsizMicrophone, telsizCue } from "@/lib/telsiz";
+import {
+  canReceiveTelsiz,
+  ingestMicLevel,
+  initialSilenceState,
+  openTelsizMicrophone,
+  telsizCue,
+} from "@/lib/telsiz";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -151,5 +157,28 @@ describe("telsizde konuşan rozeti", () => {
       title: "Yolcu konuşuyor",
       detail: "Kızılay durağı",
     });
+  });
+});
+
+describe("sessizlikte kendiliğinden kapanma", () => {
+  it("konuşmadan sonra 4 saniye sessizlik olunca mandalı kapatır", () => {
+    const state = initialSilenceState();
+    expect(ingestMicLevel(state, 0.2, 0)).toBe(false);
+    expect(ingestMicLevel(state, 0.003, 1000)).toBe(false);
+    expect(ingestMicLevel(state, 0.003, 4900)).toBe(false);
+    expect(ingestMicLevel(state, 0.003, 5000)).toBe(true);
+  });
+  it("hiç konuşulmadıysa sessizlik mandalı kapatmaz (30 sn sigortası kalır)", () => {
+    const state = initialSilenceState();
+    for (let t = 0; t <= 20000; t += 100) expect(ingestMicLevel(state, 0.003, t)).toBe(false);
+  });
+  it("sessizlik dolmadan yeniden konuşulursa süre baştan başlar", () => {
+    const state = initialSilenceState();
+    ingestMicLevel(state, 0.2, 0);
+    ingestMicLevel(state, 0.003, 500);
+    expect(ingestMicLevel(state, 0.2, 3500)).toBe(false);
+    expect(ingestMicLevel(state, 0.003, 4000)).toBe(false);
+    expect(ingestMicLevel(state, 0.003, 7900)).toBe(false);
+    expect(ingestMicLevel(state, 0.003, 8000)).toBe(true);
   });
 });

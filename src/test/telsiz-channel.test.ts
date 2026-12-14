@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Rider } from "@/lib/riders";
 import {
+  channelLine,
   channelList,
+  GENERAL_CHANNEL,
+  telsizScreen,
   currentChannel,
   riderSpeechIsPublic,
   stepChannel,
@@ -48,5 +51,27 @@ describe("telsiz kanalları", () => {
     expect(riderSpeechIsPublic(null, "a")).toBe(true);
     expect(riderSpeechIsPublic("b", "a")).toBe(true);
     expect(riderSpeechIsPublic("a", "a")).toBe(false);
+  });
+});
+
+describe("mandal açıkken teyp ekranı", () => {
+  const ahmet = { peerId: "a", code: "0601", label: "Ahmet" };
+  it("genel kanal satırı CH 0600 · Genel Servis'tir", () => {
+    expect(channelLine(GENERAL_CHANNEL)).toBe("CH 0600 · Genel Servis");
+    expect(channelLine(ahmet)).toBe("CH 0601 · Ahmet");
+  });
+  it("şoför konuşurken MANDAL AÇIK · Kaptan yazar", () => {
+    expect(telsizScreen({ talking: true, receiving: null, channel: GENERAL_CHANNEL })).toEqual({
+      title: "MANDAL AÇIK · Kaptan",
+      artist: "CH 0600 · Genel Servis",
+    });
+  });
+  it("yolcu konuşurken kodu ve adıyla Konuşuyor... yazar", () => {
+    expect(telsizScreen({ talking: false, receiving: "0601 · Ahmet", channel: ahmet })?.title).toBe(
+      "0601 · Ahmet Konuşuyor...",
+    );
+  });
+  it("hat boşken şarkı adına dönülür", () => {
+    expect(telsizScreen({ talking: false, receiving: null, channel: GENERAL_CHANNEL })).toBeNull();
   });
 });

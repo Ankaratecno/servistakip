@@ -67,3 +67,9 @@ Liveblog henüz kurulmadığı için HTTPS, JavaScript MIME türü, `sw.js` eri�
 6. Bildirim iznini reddetme, bildirim kapatma, durak değiştirme ve süresi dolan abonelikleri de kontrol edin.
 
 Lovable önizlemesinde gerçek Push aboneliği yapılmaz. Arayüz ve zaman/süre kuralları test edildi; harici Supabase kurulumu ile gerçek telefon teslimatı henüz doğrulanmadı.
+
+## 8. Gerçek durak süresi öğrenimi
+
+Supabase SQL Editor'de `durak-ogrenme.sql` dosyasının tamamını çalıştırın (tekrar çalıştırmak zararsızdır, kayıt silmez). Ardından `servistakip-push` işlevini güncel `index.ts` ve `rules.ts` dosyalarıyla yeniden yayınlayın.
+
+Şoför seferdeyken her durağa 50 metre yaklaştığında (GPS doğruluğu 35 metreden iyi ve art arda 2 iyi konum) önceki duraktan geçen süre, mesafe ve ortalama hız `durak_gecisleri` tablosuna yazılır. Tabloya yalnız işlev erişir. Yolcu ekranındaki kalan süre, durak araları için son 5 günün gerçek ortalamasını kullanır; henüz kayıt olmayan durak aralarında eskisi gibi harita tahmini kalır.

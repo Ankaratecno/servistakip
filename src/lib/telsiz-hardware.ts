@@ -1,8 +1,12 @@
 /** Only events actually delivered by the OS/browser are usable; no direct car Bluetooth access. */
+
+/** Aynı basışın açma sinyalinden hemen sonra gelen "başa sar/dur" eşi mandalı kapatmasın. */
+export const CLOSE_GUARD_MS = 700;
+
 export function bindTelsizHardware(options: {
   toggle: () => void;
   stop: () => void;
-  /** İleri ok: müzik değiştirir. Geri ok telsiz mandalıdır, müziğe gitmez. */
+  /** İleri ok: servis sürerken telsiz kanalını sıradaki yolcuya devreder, müziği atlamaz. */
   next: () => void;
   onSignal: (name: string) => void;
 }): () => void {
@@ -15,18 +19,22 @@ export function bindTelsizHardware(options: {
     options.onSignal(name);
     options.toggle();
   };
+  /** Kesin kapatma: bu sinyaller mikrofonu hiçbir zaman açmaz. */
+  const close = (name: string, guarded: boolean) => {
+    if (guarded && performance.now() - lastToggle < CLOSE_GUARD_MS) return;
+    options.onSignal(name);
+    options.stop();
+  };
   const handlers: Array<[string, () => void]> = [
     ["play", () => toggle("Play")],
     ["pause", () => toggle("Pause")],
-    ["togglemicrophone", () => toggle("Mikrofon")],
-    // A hangup event means close, never open the microphone.
-    [
-      "hangup",
-      () => {
-        options.onSignal("Ahize · kapat");
-        options.stop();
-      },
-    ],
+    // Ahize ve mikrofon tuşu yalnız kapatır.
+    ["togglemicrophone", () => close("Mikrofon · kapat", false)],
+    ["hangup", () => close("Ahize · kapat", false)],
+    // Bazı teypler geri tuşunda "önceki parça" yerine başa sarma ya da dur yollar.
+    ["stop", () => close("Dur · kapat", true)],
+    ["seekto", () => close("Başa sar · kapat", true)],
+    ["seekbackward", () => close("Geri sar · kapat", true)],
     ["nexttrack", options.next],
     // Ahize ve mute tuşlarını araç teybi kendine ayırıyor; geri ok telsiz mandalıdır.
     ["previoustrack", () => toggle("Geri ok")],
@@ -50,6 +58,11 @@ export function bindTelsizHardware(options: {
         target.closest("input,textarea,select,[contenteditable=true]"))
     )
       return;
+    if (event.key === "MediaStop") {
+      event.preventDefault();
+      close("Dur · kapat", true);
+      return;
+    }
     if (
       ![
         "MediaTrackPrevious",

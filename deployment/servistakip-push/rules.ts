@@ -60,3 +60,24 @@ export function safePushUrl(value: string, scope: string): string {
 export function departureBody(stopName: string, seconds: number): string {
   return `Servis hareket etti. ${stopName} durağınıza yaklaşık ${Math.max(1, Math.ceil(seconds / 60))} dakika kaldı.`;
 }
+
+/** Durak arası ortalama hız (km/s), bir ondalık. */
+export function travelAvgKmh(seconds: number, distanceM: number): number {
+  if (!(seconds > 0)) return 0;
+  return Math.round((distanceM / seconds) * 3.6 * 10) / 10;
+}
+/**
+ * Öğrenmeye alınacak durak geçişi: 20 sn – 2 saat, en az 50 m ve 130 km/s altı.
+ * GPS sıçraması ya da saatlerce park gibi kayıtlar ortalamayı bozmasın.
+ */
+export function travelPlausible(seconds: number, distanceM: number): boolean {
+  return (
+    Number.isFinite(seconds) &&
+    Number.isFinite(distanceM) &&
+    seconds >= 20 &&
+    seconds <= 7200 &&
+    distanceM >= 50 &&
+    distanceM <= 200000 &&
+    travelAvgKmh(seconds, distanceM) <= 130
+  );
+}

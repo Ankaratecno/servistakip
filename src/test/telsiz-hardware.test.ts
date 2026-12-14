@@ -23,20 +23,48 @@ function setup(unsupported = false) {
   return { handlers, toggle, stop, next, clean };
 }
 describe("araç telsiz kontrolleri", () => {
-  it.each(["play", "pause", "togglemicrophone"])(
-    "%s sinyali aynı telsiz aç/kapat eylemini çağırır",
-    (action) => {
-      const s = setup();
-      s.handlers.get(action)?.();
-      expect(s.toggle).toHaveBeenCalledTimes(1);
-      s.clean();
-    },
-  );
+  it.each(["play", "pause"])("%s sinyali aynı telsiz aç/kapat eylemini çağırır", (action) => {
+    const s = setup();
+    s.handlers.get(action)?.();
+    expect(s.toggle).toHaveBeenCalledTimes(1);
+    s.clean();
+  });
   it("ahize kapatma mikrofonu açmaz, yalnız kapatır", () => {
     const s = setup();
     s.handlers.get("hangup")?.();
     expect(s.stop).toHaveBeenCalledTimes(1);
     expect(s.toggle).not.toHaveBeenCalled();
+    s.clean();
+  });
+  it.each(["togglemicrophone", "hangup", "stop", "seekto", "seekbackward"])(
+    "%s sinyali mandalı kesin kapatır, asla açmaz",
+    (action) => {
+      const s = setup();
+      s.handlers.get(action)?.();
+      expect(s.stop).toHaveBeenCalledTimes(1);
+      expect(s.toggle).not.toHaveBeenCalled();
+      s.clean();
+    },
+  );
+  it("geri oka ikinci basış mandalı kapatmak için yeniden aynı eylemi çağırır", () => {
+    const s = setup();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+    s.handlers.get("previoustrack")?.();
+    clock.mockReturnValue(3000);
+    s.handlers.get("previoustrack")?.();
+    expect(s.toggle).toHaveBeenCalledTimes(2);
+    s.clean();
+  });
+  it("açma basışının hemen ardından gelen başa sarma eşi mandalı kapatmaz", () => {
+    const s = setup();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+    s.handlers.get("previoustrack")?.();
+    clock.mockReturnValue(1200);
+    s.handlers.get("seekto")?.();
+    expect(s.stop).not.toHaveBeenCalled();
+    clock.mockReturnValue(5000);
+    s.handlers.get("seekto")?.();
+    expect(s.stop).toHaveBeenCalledTimes(1);
     s.clean();
   });
   it("aynı fiziksel tuşun çift medya/klavye sinyalini bir kez işler", () => {
@@ -46,13 +74,13 @@ describe("araç telsiz kontrolleri", () => {
     expect(s.toggle).toHaveBeenCalledTimes(1);
     s.clean();
   });
-  it("ahize desteği yoksa Play/Pause yine kayıtlı kalır", () => {
+  it("mikrofon tuşu desteği yoksa Play/Pause yine kayıtlı kalır", () => {
     const s = setup(true);
     s.handlers.get("pause")?.();
     expect(s.toggle).toHaveBeenCalledTimes(1);
     s.clean();
   });
-  it("ileri ok müziği değiştirir, telsizi açmaz", () => {
+  it("ileri ok kanal devreder, telsizi açmaz", () => {
     const s = setup();
     s.handlers.get("nexttrack")?.();
     expect(s.next).toHaveBeenCalledTimes(1);

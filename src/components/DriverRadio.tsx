@@ -7,6 +7,8 @@ import type Peer from "peerjs";
 import type { DataConnection, MediaConnection } from "peerjs";
 import {
   canReceiveTelsiz,
+  ingestMicLevel,
+  initialSilenceState,
   openTelsizMicrophone,
   telsizCue,
   TELSIZ_CLOSE_MS,
@@ -16,8 +18,10 @@ import {
 import type { RadioStatePayload } from "@/lib/radio";
 import type { Rider } from "@/lib/riders";
 import {
+  channelLine,
   channelList,
   currentChannel,
+  telsizScreen,
   riderSpeechIsPublic,
   stepChannel,
 } from "@/lib/telsiz-channel";
@@ -30,7 +34,13 @@ import {
   type RadioAnnouncement,
 } from "@/lib/radio-announce";
 import { callPeer, ensureCall } from "@/lib/radio-calls";
-import { setMediaHandlers, setNowPlaying, setPlaybackState } from "@/lib/media-session";
+import {
+  holdPositionAtStart,
+  setMediaHandlers,
+  setNowPlaying,
+  setPlaybackState,
+  setTelsizDisplay,
+} from "@/lib/media-session";
 import {
   onSongRequest,
   riderLabel,
@@ -103,8 +113,14 @@ export default function DriverRadio({
   targetRef.current = channel.peerId;
   const channelsRef = useRef(channels);
   channelsRef.current = channels;
-  const stepTelsizChannel = (step: 1 | -1 = 1) =>
-    setTargetPeer(stepChannel(channelsRef.current, targetRef.current, step).peerId);
+  const stepTelsizChannel = (step: 1 | -1 = 1) => {
+    const picked = stepChannel(channelsRef.current, targetRef.current, step);
+    setTargetPeer(picked.peerId);
+    return picked;
+  };
+  /** Direksiyondan kanal değişince teyp ekranında kısa süre yeni kanal görünür. */
+  const [channelFlash, setChannelFlash] = useState<string | null>(null);
+  const channelFlashTimerRef = useRef<number | null>(null);
   const privateOutRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   /** Ses çubuklarının girişi: yayın, özel kanal ve gelen yolcu sesi buraya da bağlanır. */
   const meterInRef = useRef<GainNode | null>(null);
@@ -373,6 +389,15 @@ export default function DriverRadio({
     }
   };
 
+  /** Kapanış sesi bittikten sonra müzik eski seviyesine döner (hat hâlâ boşsa). */
+  const releaseDuck = (delayMs: number) => {
+    if (duckTimerRef.current) clearTimeout(duckTimerRef.current);
+    duckTimerRef.current = window.setTimeout(() => {
+      duckTimerRef.current = null;
+      if (!incomingRef.current && !talkAbortRef.current) duck(false);
+    }, delayMs);
+  };
+
   const stopTalk = () => {
     talkAbortRef.current?.abort();
     talkAbortRef.current = null;
@@ -395,10 +420,7 @@ export default function DriverRadio({
       if (wasPrivate) telsizCue(ctx, ctx.destination, true);
       else telsizCue(ctx, gainRef.current, true);
     }
-    duckTimerRef.current = window.setTimeout(() => {
-      duckTimerRef.current = null;
-      if (!incomingRef.current && !talkAbortRef.current) duck(false);
-    }, TELSIZ_CLOSE_MS);
+    releaseDuck(TELSIZ_CLOSE_MS);
   };
 
   const startTalk = async () => {
@@ -411,13 +433,21 @@ export default function DriverRadio({
       ensureGraph();
       const ctx = ctxRef.current!;
       const target = targetRef.current;
+      // Kapatmayı unutursa: konuşmadan sonra 4 sn sessizlikte mandal kendiliğinden kapanır.
+      const silence = initialSilenceState();
+      const onLevel = (rms: number) => {
+        if (!talkingRef.current || talkAbortRef.current !== controller) return;
+        if (!ingestMicLevel(silence, rms, performance.now())) return;
+        stopTalk();
+        setMicErr("Sessizlik algılandı, telsiz kendiliğinden kapandı.");
+      };
       if (target) {
         // Özel kanal: şoförün sesi yayına karışmaz, yalnız seçili yolcuya ayrı bir çağrıyla gider.
         const peer = peerRef.current;
         if (!peer) throw new Error("Bağlantı yok");
         const out = ctx.createMediaStreamDestination();
         privateOutRef.current = out;
-        await openTelsizMicrophone(ctx, out, controller.signal);
+        await openTelsizMicrophone(ctx, out, controller.signal, onLevel);
         if (controller.signal.aborted) return;
         // Özel konuşmada da çubuklar şoförün gerçek sesiyle dalgalanır.
         if (meterInRef.current) ctx.createMediaStreamSource(out.stream).connect(meterInRef.current);
@@ -425,7 +455,7 @@ export default function DriverRadio({
           peer.call(target, out.stream, { metadata: { type: "telsiz-private" } }) ?? null;
         telsizCue(ctx, out);
       } else {
-        await openTelsizMicrophone(ctx, destRef.current!, controller.signal);
+        await openTelsizMicrophone(ctx, destRef.current!, controller.signal, onLevel);
         if (controller.signal.aborted) return;
         duck(true);
         callEveryone();
@@ -502,7 +532,7 @@ export default function DriverRadio({
           // Genel kanalda diğer yolcular da kapanış "dı-lı-lı" sesini duyar.
           if (isPublic && destRef.current) telsizCue(ctx, destRef.current, true);
         }
-        if (!talkAbortRef.current) duck(false);
+        releaseDuck(heard ? TELSIZ_CLOSE_MS : 0);
       };
       const timeout = window.setTimeout(end, TELSIZ_MAX_MS + 8000);
       incomingStopRef.current = end;
@@ -1172,6 +1202,7 @@ export default function DriverRadio({
     stop: () => {},
     next: () => {},
     prev: () => {},
+    channelNext: () => {},
   });
   hardwareActions.current = {
     toggle: () => {
@@ -1179,14 +1210,43 @@ export default function DriverRadio({
       else void startTalk();
     },
     stop: stopTalk,
-    // Müzik istasyonunda ileri ok parça atlar; telsiz kanalında konuşulacak kişiyi seçer.
-    next: () => {
-      if (stationOf(stationRef.current).talkOnly) stepTelsizChannel(1);
-      else next();
-    },
+    // Servis dışında ileri/geri ok müziği değiştirir.
+    next,
     prev,
+    // Servis sürerken ileri ok müziği atlamaz; telsiz kanalını sıradaki yolcuya devreder.
+    channelNext: () => {
+      const picked = stepTelsizChannel(1);
+      setChannelFlash(channelLine(picked));
+      if (channelFlashTimerRef.current) clearTimeout(channelFlashTimerRef.current);
+      channelFlashTimerRef.current = window.setTimeout(() => {
+        channelFlashTimerRef.current = null;
+        setChannelFlash(null);
+      }, 2500);
+    },
   };
-  // Yayın başlar başlamaz araç tuşları bağlanır: geri ok telsiz mandalı, ileri ok sonraki parça.
+  // Mandal açıkken (şoför ya da yolcu) teyp ekranı ve bildirim kartı şarkı adı yerine hattı gösterir;
+  // kapanış sesi bitince çalan şarkının adına döner.
+  const screen =
+    telsizScreen({ talking, receiving, channel }) ??
+    (channelFlash ? { title: channelFlash, artist: "Telsiz kanalı" } : null);
+  const screenKey = screen ? `${screen.title}|${screen.artist}` : "";
+  useEffect(() => {
+    if (screen) {
+      setTelsizDisplay(screen);
+      return;
+    }
+    const id = window.setTimeout(() => setTelsizDisplay(null), TELSIZ_CLOSE_MS);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screenKey]);
+  useEffect(
+    () => () => {
+      if (channelFlashTimerRef.current) clearTimeout(channelFlashTimerRef.current);
+      setTelsizDisplay(null);
+    },
+    [],
+  );
+  // Yayın başlar başlamaz araç tuşları bağlanır: geri ok telsiz mandalı, ileri ok sıradaki kanal.
   useEffect(() => {
     if (!active) {
       setMediaHandlers({
@@ -1195,12 +1255,21 @@ export default function DriverRadio({
       });
       return () => setMediaHandlers({});
     }
-    return bindTelsizHardware({
+    // Konum 0. saniyede tutulur ki teyp geri tuşunda şarkıyı başa sarmasın, sinyal telefona ulaşsın.
+    const release = holdPositionAtStart(() => {
+      const el = audioRef.current;
+      return el ? { duration: el.duration, position: el.currentTime } : null;
+    });
+    const unbind = bindTelsizHardware({
       toggle: () => hardwareActions.current.toggle(),
       stop: () => hardwareActions.current.stop(),
-      next: () => hardwareActions.current.next(),
+      next: () => hardwareActions.current.channelNext(),
       onSignal: setHardwareSignal,
     });
+    return () => {
+      unbind();
+      release();
+    };
   }, [active]);
   // Telsiz dinleme de yayınla birlikte kendiliğinden açılır. Tarayıcı sesi
   // engellerse (ör. otomatik başlatmada dokunuş yokken) ilk dokunuşta yeniden denenir.

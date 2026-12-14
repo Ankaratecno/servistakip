@@ -28,6 +28,7 @@ import { ClientOnly } from "@/components/ClientOnly";
 import { DRIVER_PEER_ID, SERVICE_INFO } from "@/lib/service-config";
 import { getActiveStops, type Stop } from "@/lib/stops";
 import { getRoute, getRouteEta, formatEta, type RouteEtaResult } from "@/lib/routing";
+import { loadTravelStats, type TravelStats } from "@/lib/travel-stats";
 import { onSpeaking, speak } from "@/lib/voice-alert";
 import { resumeSharedAudio, sharedAudioContext } from "@/lib/audio-context";
 import { type StopAnnouncePayload } from "@/lib/announce";
@@ -243,6 +244,17 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
   const [quality, setQuality] = useState<ConnectionQuality>({ rttMs: null, transport: "unknown" });
 
   const [eta, setEta] = useState<RouteEtaResult | null>(null);
+  // Şoförün gerçek seferlerinden öğrenilmiş durak arası süreler (son 5 günün ortalaması).
+  const [travelStats, setTravelStats] = useState<TravelStats | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void loadTravelStats().then((stats) => {
+      if (!cancelled) setTravelStats(stats);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [allStopEtas, setAllStopEtas] = useState<Record<string, RouteEtaResult>>({});
   const [routePath, setRoutePath] = useState<[number, number][] | null>(null);
   const [radio, setRadio] = useState<RadioStatePayload | null>(null);
@@ -950,7 +962,7 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
     let cancelled = false;
     // Güzergâha sadık: aradaki tüm duraklardan geçerek + bekleme süreleriyle
     const from = { lat: driver.lat, lng: driver.lng };
-    getRouteEta(from, stops, selectedStop.id).then((r) => {
+    getRouteEta(from, stops, selectedStop.id, travelStats).then((r) => {
       if (cancelled) return;
       if (r) {
         setEtaLocal(false);
@@ -973,7 +985,7 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
     return () => {
       cancelled = true;
     };
-  }, [driver?.lat, driver?.lng, selectedStop?.id, stops]);
+  }, [driver?.lat, driver?.lng, selectedStop?.id, stops, travelStats]);
 
   // Harita altındaki durak akışı için tüm durakların kalan sürelerini canlı hesapla.
   useEffect(() => {
@@ -985,7 +997,9 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
     const from = { lat: driver.lat, lng: driver.lng };
     const realStops = stops.filter((stop) => stop.kind === "stop");
     void Promise.all(
-      realStops.map(async (stop) => [stop.id, await getRouteEta(from, stops, stop.id)] as const),
+      realStops.map(
+        async (stop) => [stop.id, await getRouteEta(from, stops, stop.id, travelStats)] as const,
+      ),
     ).then((results) => {
       if (cancelled) return;
       const next: Record<string, RouteEtaResult> = {};
@@ -997,7 +1011,7 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
     return () => {
       cancelled = true;
     };
-  }, [driver?.lat, driver?.lng, stops]);
+  }, [driver?.lat, driver?.lng, stops, travelStats]);
 
   const etaText = eta ? formatEta(eta.durationS) : null;
 

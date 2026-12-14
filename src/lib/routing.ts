@@ -1,4 +1,5 @@
 import { OSRM_BASE } from "./service-config";
+import { combineLegSeconds, type TravelStats } from "./travel-stats";
 
 /** #39: OSRM public demo yavaş/kapalı olabilir — her istek zaman aşımlı. */
 export const OSRM_TIMEOUT_MS = 7000;
@@ -19,6 +20,8 @@ export interface RouteResult {
   path: [number, number][]; // [lat, lng]
   distanceM: number;
   durationS: number;
+  /** Ardışık noktalar arası süreler (saniye); OSRM vermezse boş. */
+  legsS: number[];
 }
 
 // OSRM üzerinden çoklu-nokta rota hesapla
@@ -38,7 +41,10 @@ export async function getRoute(
       lat,
       lng,
     ]);
-    return { path, distanceM: r.distance, durationS: r.duration };
+    const legsS: number[] = Array.isArray(r.legs)
+      ? r.legs.map((leg: { duration?: number }) => Number(leg.duration) || 0)
+      : [];
+    return { path, distanceM: r.distance, durationS: r.duration, legsS };
   } catch {
     return null;
   }
@@ -92,17 +98,22 @@ export interface RouteEtaResult {
   distanceM: number;
   viaStops: number; // hedeften önce uğranacak durak sayısı
   dwellS: number;
+  /** Öğrenilmiş gerçek süreyle hesaplanan durak arası sayısı. */
+  learnedLegs?: number;
 }
 
 /**
  * Güzergâha sadık ETA: servis konumundan hedefe kadar aradaki TÜM
  * durak/rota noktalarından geçerek hesaplar ve ara duraklardaki
  * bekleme sürelerini ekler. Kuş uçuşu / doğrudan rota kullanılmaz.
+ * stats verilirse durak araları için OSRM'nin teorik süresi yerine öğrenilmiş
+ * gerçek ortalama kullanılır (o süre önceki duraktaki beklemeyi zaten içerir).
  */
 export async function getRouteEta(
   from: { lat: number; lng: number },
   allPoints: { lat: number; lng: number; kind?: string; id?: string }[],
   targetId: string,
+  stats?: TravelStats | null,
 ): Promise<RouteEtaResult | null> {
   const targetIdx = allPoints.findIndex((p) => p.id === targetId);
   if (targetIdx === -1) return null;
@@ -121,12 +132,20 @@ export async function getRouteEta(
   // Hedef geride kaldıysa doğrudan hesap
   const startIdx = Math.min(nearestIdx + 1, targetIdx);
   const between = targetIdx >= startIdx ? allPoints.slice(startIdx, targetIdx) : [];
-  const waypoints = [from, ...between, allPoints[targetIdx]!];
+  const waypoints: { lat: number; lng: number; kind?: string; id?: string }[] = [
+    from,
+    ...between,
+    allPoints[targetIdx]!,
+  ];
 
   const r = await getRoute(waypoints);
   if (!r) return null;
 
   const viaStops = between.filter((p) => (p.kind ?? "stop") === "stop").length;
+  if (stats && r.legsS.length === waypoints.length - 1) {
+    const learned = combineLegSeconds(waypoints, r.legsS, stats, DWELL_SECONDS_PER_STOP);
+    return { distanceM: r.distanceM, viaStops, ...learned };
+  }
   const dwellS = viaStops * DWELL_SECONDS_PER_STOP;
   return {
     durationS: r.durationS + dwellS,

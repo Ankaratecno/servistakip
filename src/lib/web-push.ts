@@ -42,6 +42,14 @@ export async function pushRequest(
     publicKey?: string;
     sent?: number;
     attendance?: { stop_name: string; status: string }[];
+    stats?: {
+      from_stop: string;
+      to_stop: string;
+      seconds: number;
+      distance_m: number;
+      avg_kmh: number;
+      days: number;
+    }[];
   };
   if (!response.ok) throw new Error(result.error ?? "Bildirim hizmeti henüz hazır değil.");
   return result;

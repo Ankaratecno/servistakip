@@ -2,6 +2,38 @@
 export const ROGER_TONES = [1000, 1200, 1000] as const;
 export const TELSIZ_MAX_MS = 30_000;
 export const TELSIZ_CLOSE_MS = 420;
+/** Konuşma bittikten sonra bu kadar sessizlik olursa mandal kendiliğinden kapanır. */
+export const TELSIZ_SILENCE_MS = 4000;
+const SPEECH_MIN_RMS = 0.02;
+
+export interface SilenceState {
+  spoke: boolean;
+  quietSince: number | null;
+  /** Ortam gürültüsü tabanı: motor/yol sesi konuşma sayılmasın. */
+  floor: number;
+}
+export const initialSilenceState = (): SilenceState => ({
+  spoke: false,
+  quietSince: null,
+  floor: 0.008,
+});
+
+/**
+ * Mikrofon seviyesini (RMS) işler; konuşma yapıldıktan sonra TELSIZ_SILENCE_MS boyunca
+ * sessizlik sürdüyse true döner (mandal kapatılmalı). Hiç konuşulmadıysa kapatmaz.
+ */
+export function ingestMicLevel(state: SilenceState, rms: number, now: number): boolean {
+  if (!Number.isFinite(rms)) return false;
+  state.floor = Math.min(rms, state.floor * 1.01);
+  if (rms >= Math.max(SPEECH_MIN_RMS, state.floor * 2.5)) {
+    state.spoke = true;
+    state.quietSince = null;
+    return false;
+  }
+  if (!state.spoke) return false;
+  state.quietSince ??= now;
+  return now - state.quietSince >= TELSIZ_SILENCE_MS;
+}
 
 export const ASELSAN_TONE_GAP = 0.08;
 export const ASELSAN_SQUELCH_OPEN = 0.08;
@@ -105,6 +137,8 @@ export async function openTelsizMicrophone(
   ctx: AudioContext,
   output: AudioNode,
   signal: AbortSignal,
+  /** Verilirse konuşma bandındaki mikrofon seviyesi (RMS) saniyede 10 kez bildirilir. */
+  onLevel?: (rms: number) => void,
 ): Promise<() => void> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -114,7 +148,10 @@ export async function openTelsizMicrophone(
     throw new DOMException("Konuşma iptal edildi", "AbortError");
   }
   const nodes: AudioNode[] = [];
+  let levelTimer: ReturnType<typeof setInterval> | null = null;
   const stop = () => {
+    if (levelTimer) clearInterval(levelTimer);
+    levelTimer = null;
     stream.getTracks().forEach((track) => track.stop());
     nodes.forEach((node) => node.disconnect());
     signal.removeEventListener("abort", stop);
@@ -147,6 +184,19 @@ export async function openTelsizMicrophone(
     nodes.push(gain);
     gain.gain.value = 1.4;
     source.connect(low).connect(high).connect(drive).connect(comp).connect(gain).connect(output);
+    if (onLevel) {
+      const meter = ctx.createAnalyser();
+      nodes.push(meter);
+      meter.fftSize = 1024;
+      high.connect(meter);
+      const samples = new Float32Array(meter.fftSize);
+      levelTimer = setInterval(() => {
+        meter.getFloatTimeDomainData(samples);
+        let sum = 0;
+        for (const v of samples) sum += v * v;
+        onLevel(Math.sqrt(sum / samples.length));
+      }, 100);
+    }
     // Constant low carrier hiss under the voice while the channel is open.
     const bed = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const data = bed.getChannelData(0);

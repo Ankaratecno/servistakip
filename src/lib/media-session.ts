@@ -6,6 +6,11 @@ interface MediaSessionLike {
   metadata: unknown;
   playbackState?: "none" | "paused" | "playing";
   setActionHandler?: (action: string, handler: (() => void) | null) => void;
+  setPositionState?: (state?: {
+    duration?: number;
+    playbackRate?: number;
+    position?: number;
+  }) => void;
 }
 
 function session(): MediaSessionLike | null {
@@ -14,19 +19,72 @@ function session(): MediaSessionLike | null {
   return s ?? null;
 }
 
-// Araç teybinde SADECE çalan parçanın adı görünsün: istasyon/uygulama adı
-// (ör. "Acrob Servis Radyosu") artist/album alanlarına yazılmaz.
-export function setNowPlaying(title: string | null) {
+let songTitle: string | null = null;
+let telsizScreen: { title: string; artist: string } | null = null;
+
+function render() {
   const s = session();
   if (!s) return;
   const MM = (window as unknown as { MediaMetadata?: new (i: Record<string, unknown>) => unknown })
     .MediaMetadata;
   if (!MM) return;
   try {
-    s.metadata = title ? new MM({ title }) : null;
+    if (telsizScreen) s.metadata = new MM(telsizScreen);
+    else s.metadata = songTitle ? new MM({ title: songTitle }) : null;
   } catch {
     /* ignore */
   }
+}
+
+// Araç teybinde SADECE çalan parçanın adı görünsün: istasyon/uygulama adı
+// (ör. "Acrob Servis Radyosu") artist/album alanlarına yazılmaz.
+export function setNowPlaying(title: string | null) {
+  songTitle = title;
+  render();
+}
+
+/**
+ * Telsiz konuşması sırasında teyp ekranı ve bildirim kartı şarkı adı yerine bunu gösterir;
+ * null verilince o an çalan şarkının adına döner.
+ */
+export function setTelsizDisplay(screen: { title: string; artist: string } | null) {
+  telsizScreen = screen;
+  render();
+}
+
+/**
+ * Parça konumunu sürekli 0. saniyede tutar: teyp geri tuşunda şarkıyı başa sarmak yerine
+ * "önceki parça" sinyalini yollar. Dönen işlev bırakır ve gerçek konumu geri yazar.
+ */
+export function holdPositionAtStart(
+  real?: () => { duration: number; position: number } | null,
+): () => void {
+  const s = session();
+  if (!s?.setPositionState) return () => {};
+  const pin = () => {
+    try {
+      s.setPositionState!({ duration: 3600, playbackRate: 1, position: 0 });
+    } catch {
+      /* ignore */
+    }
+  };
+  pin();
+  const id = setInterval(pin, 1000);
+  return () => {
+    clearInterval(id);
+    try {
+      const now = real?.();
+      if (now && Number.isFinite(now.duration) && now.duration > 0)
+        s.setPositionState!({
+          duration: now.duration,
+          playbackRate: 1,
+          position: Math.min(Math.max(0, now.position), now.duration),
+        });
+      else s.setPositionState!();
+    } catch {
+      /* ignore */
+    }
+  };
 }
 
 export function setPlaybackState(playing: boolean) {

@@ -1,5 +1,6 @@
 import DriverSheet from "@/components/DriverSheet";
 import DriverPush from "@/components/DriverPush";
+import { ingestTravelFix, initialTravelState, sendTravelRecord } from "@/lib/travel-learning";
 import { loadResume, saveResume, clearResume, type ResumePoint } from "@/lib/resume";
 import Garage from "@/components/Garage";
 import { readVehicle, saveVehicle, type VehicleId } from "@/lib/vehicles";
@@ -360,6 +361,14 @@ function DriverApp({
   const autoStartRef = useRef(autoStart);
   autoStartRef.current = autoStart;
   const runningRef = useRef(false);
+  // Gerçek durak süresi öğrenimi: her seferin kendi kimliği ve varış durumu.
+  const travelRef = useRef(initialTravelState());
+  const travelTripRef = useRef("");
+  useEffect(() => {
+    if (!running) return;
+    travelRef.current = initialTravelState();
+    travelTripRef.current = crypto.randomUUID();
+  }, [running]);
   const prevChargingRef = useRef<boolean | null>(null);
   const idRetryRef = useRef(0);
   const startRef = useRef<() => void>(() => undefined);
@@ -719,6 +728,16 @@ function DriverApp({
     }
     // Durak varış saatleri (100 m yakınlık, gün içinde tek kayıt)
     const here = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    // Seferde durağa varınca önceki duraktan geçen gerçek süre sessizce kaydedilir.
+    if (runningRef.current && travelTripRef.current) {
+      const passage = ingestTravelFix(
+        travelRef.current,
+        { ...here, accuracyM: pos.coords.accuracy, ts: now },
+        stopsRef.current,
+      );
+      if (passage)
+        void sendTravelRecord(travelTripRef.current, passage, driverAccessToken).catch(() => {});
+    }
     stopsRef.current
       .filter((s) => s.kind === "stop")
       .forEach((s) => {

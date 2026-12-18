@@ -3,11 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Acrob Elektroland – Servis Takip</title>
+    <title>Elektroland Defence – Servis Takip</title>
     <meta
       name="description"
       content="Ankara servis güzergâhı canlı takip sistemi. 06 FNJ 165 aracının konumunu ve durağınıza kalan süreyi görün."
     />
+    <!-- Giriş ekranındaki servis fotoğrafı: uygulama kodu inmeden istenir. -->
+    <link rel="preload" as="image" href="../src/assets/servis-araci.webp" fetchpriority="high" />
     <link rel="icon" href="%BASE_URL%favicon.ico" type="image/x-icon" />
     <link rel="manifest" href="%BASE_URL%manifest.webmanifest" />
     <link rel="apple-touch-icon" href="%BASE_URL%apple-touch-icon.png" />
@@ -25,6 +27,20 @@
     />
   </head>
   <body>
+    <!-- Açılış ekranı: uygulama kodu inmeden görünür, src/lib/splash.ts kapatır. -->
+    <div
+      id="app-splash"
+      class="app-splash"
+      aria-hidden="true"
+      style="position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; background: #0c1323"
+    >
+      <img
+        src="%BASE_URL%splash.webp"
+        alt=""
+        fetchpriority="high"
+        style="display: block; width: 100%; height: 100%"
+      />
+    </div>
     <div id="root"></div>
     <script type="module" src="./main.tsx"></script>
   </body>

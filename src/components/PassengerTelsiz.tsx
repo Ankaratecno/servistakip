@@ -1,11 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { Mic } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Check, ChevronUp, Mic } from "lucide-react";
 import type Peer from "peerjs";
 import type { DataConnection, MediaConnection } from "peerjs";
 import { sharedAudioContext } from "@/lib/audio-context";
 import { DRIVER_PEER_ID } from "@/lib/service-config";
 import { openTelsizMicrophone, telsizCue, TELSIZ_MAX_MS } from "@/lib/telsiz";
-import { callLabel, DRIVER_CODE, type RosterPayload } from "@/lib/telsiz-codes";
+import {
+  callLabel,
+  DRIVER_CALL_NAME,
+  DRIVER_CODE,
+  DRIVER_PRIVATE_CODE,
+  type RosterPayload,
+} from "@/lib/telsiz-codes";
+
+/** Kanal seçiminde "yalnız kaptan duysun" hattının işareti (bir peer kimliği değildir). */
+const CAPTAIN_PRIVATE = "kaptan-ozel";
 
 export default function PassengerTelsiz({
   peerRef,
@@ -38,16 +48,32 @@ export default function PassengerTelsiz({
   /** Özel kanaldan şu an konuşan kişi (ör. "0602 · Ayşe"). */
   incomingFrom?: string | null;
 }) {
-  // null: genel kanal (şoför ve bütün servis); dolu: o yolcunun peer kimliği.
+  // null: genel kanal (şoför ve bütün servis); CAPTAIN_PRIVATE: yalnız şoför; diğeri: o yolcunun peer kimliği.
   const [target, setTarget] = useState<string | null>(null);
   const others = (roster?.entries ?? []).filter((e) => e.code !== roster?.you);
   const targetEntry = others.find((e) => e.peerId === target) ?? null;
+  // Şoförün telefonu eski sürümdeyse özel işaretini tanımaz ve sesi yayına verir; o yüzden kapalı.
+  const captainLine = roster?.privateLine === true;
+  const captainOnly = target === CAPTAIN_PRIVATE && captainLine;
   useEffect(() => {
-    if (target && !targetEntry) setTarget(null);
-  }, [target, targetEntry]);
+    if (target && !captainOnly && !targetEntry) setTarget(null);
+  }, [target, captainOnly, targetEntry]);
   const myCallSign = roster?.you ? `${roster.you}${name ? ` · ${name}` : ""}` : label;
   const [state, setState] = useState<"idle" | "opening" | "talking">("idle");
   const [message, setMessage] = useState<string | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSheetOpen(false);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [sheetOpen]);
+  const pick = (peerId: string | null) => {
+    setTarget(peerId);
+    setSheetOpen(false);
+  };
   const active = useRef<AbortController | null>(null);
   const callRef = useRef<MediaConnection | null>(null);
   const destinationRef = useRef<MediaStreamAudioDestinationNode | null>(null);
@@ -191,6 +217,8 @@ export default function PassengerTelsiz({
       const call = peer.call(DRIVER_PEER_ID, destination.stream, {
         metadata: {
           type: "telsiz",
+          // true: ses yalnız şoförde çalar, yayına karışmaz.
+          private: captainOnly,
           label: label.slice(0, 60),
           name: name.slice(0, 40),
           stop: stopName.slice(0, 60),
@@ -229,7 +257,9 @@ export default function PassengerTelsiz({
     : talking
       ? targetEntry
         ? `${targetEntry.code} sizi dinliyor`
-        : "Şoför sizi dinliyor"
+        : captainOnly
+          ? "Yalnız kaptan dinliyor"
+          : "Şoför sizi dinliyor"
       : state === "opening"
         ? "Hat açılıyor…"
         : "Hat hazır";
@@ -254,26 +284,110 @@ export default function PassengerTelsiz({
         </p>
       )}
 
-      <label className="mt-3 flex w-full max-w-xs flex-col gap-1 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-        Telsiz kanalı
-        <select
+      <div className="mt-3 w-full max-w-xs text-left">
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={sheetOpen}
           aria-label="Telsiz kanalı"
-          value={target ?? ""}
           disabled={state !== "idle"}
-          onChange={(e) => setTarget(e.target.value || null)}
-          className="rounded-md border border-border bg-background px-2 py-2 text-sm font-medium normal-case tracking-normal text-foreground"
+          onClick={() => setSheetOpen(true)}
+          className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-xl border border-border bg-background px-3 py-2 text-left disabled:opacity-50"
         >
-          <option value="">{DRIVER_CODE} · Genel servis (şoför ve herkes)</option>
-          {others.map((e) => (
-            <option key={e.peerId} value={e.peerId}>
-              {callLabel(e)} · özel
-            </option>
-          ))}
-        </select>
+          <span className="min-w-0">
+            <span className="block text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+              Telsiz kanalı
+            </span>
+            <span className="block truncate text-sm font-bold text-foreground">
+              {targetEntry
+                ? `${callLabel(targetEntry)} · özel`
+                : captainOnly
+                  ? `${DRIVER_PRIVATE_CODE} · ${DRIVER_CALL_NAME} · özel`
+                  : `${DRIVER_CODE} · Genel servis`}
+            </span>
+          </span>
+          <ChevronUp className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+        </button>
         {roster?.you && (
-          <span className="normal-case tracking-normal">Senin kodun: {roster.you}</span>
+          <span className="mt-1 block text-[11px] font-semibold text-muted-foreground">
+            Senin kodun: {roster.you}
+          </span>
         )}
-      </label>
+      </div>
+
+      {sheetOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex flex-col justify-end"
+            onTouchStart={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              aria-label="Kanal listesini kapat"
+              className="absolute inset-0 bg-background/45"
+              onClick={() => setSheetOpen(false)}
+            />
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Telsiz kanalı seç"
+              className="animate-in slide-in-from-bottom relative duration-200 flex max-h-[75dvh] flex-col rounded-t-[1.75rem] border-t border-border bg-card px-4 pt-2 shadow-[0_-12px_40px_oklch(0_0_0/0.55)]"
+            >
+              <div className="mx-auto h-1 w-10 rounded-full bg-muted-foreground/40" aria-hidden="true" />
+              <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+                <h2 className="truncate text-base font-bold">Telsiz kanalı seç</h2>
+                <button
+                  type="button"
+                  onClick={() => setSheetOpen(false)}
+                  className="min-h-10 px-2 text-sm font-semibold text-primary"
+                >
+                  Kapat
+                </button>
+              </div>
+              <ul className="mt-1 min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain pb-[max(1rem,env(safe-area-inset-bottom))]">
+                <li>
+                  <ChannelRow
+                    code={DRIVER_CODE}
+                    title="Genel servis"
+                    detail="Şoför ve bütün servis duyar"
+                    badge="herkes"
+                    selected={!targetEntry && !captainOnly}
+                    onPick={() => pick(null)}
+                  />
+                </li>
+                <li>
+                  <ChannelRow
+                    code={DRIVER_PRIVATE_CODE}
+                    title={`${DRIVER_CALL_NAME} (özel)`}
+                    detail={captainLine ? "Yalnız şoför duyar" : "Şoför bağlanınca açılır"}
+                    badge="özel"
+                    disabled={!captainLine}
+                    selected={captainOnly}
+                    onPick={() => pick(CAPTAIN_PRIVATE)}
+                  />
+                </li>
+                {others.map((e) => (
+                  <li key={e.peerId}>
+                    <ChannelRow
+                      code={e.code}
+                      title={e.name ?? "Yolcu"}
+                      detail={e.stopName ?? "Durak seçilmedi"}
+                      badge="özel"
+                      selected={targetEntry?.peerId === e.peerId}
+                      onPick={() => pick(e.peerId)}
+                    />
+                  </li>
+                ))}
+                {others.length === 0 && (
+                  <li className="px-1 py-2 text-center text-xs text-muted-foreground">
+                    Şu an bağlı başka yolcu yok.
+                  </li>
+                )}
+              </ul>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       <div className="telsiz-ring relative mt-3 flex h-28 w-28 items-center justify-center">
         {talking && (
@@ -329,7 +443,9 @@ export default function PassengerTelsiz({
           ? "Konuşun, bırakınca kapanır"
           : targetEntry
             ? `Basılı tut, ${callLabel(targetEntry)} ile konuş`
-            : "Basılı tut, şoföre seslen"}
+            : captainOnly
+              ? "Basılı tut, kaptanla özel konuş"
+              : "Basılı tut, şoföre seslen"}
       </p>
       {message ? (
         <p role="alert" className="mt-0.5 text-xs text-destructive">
@@ -339,11 +455,63 @@ export default function PassengerTelsiz({
         <p className="mt-0.5 text-xs text-muted-foreground">
           {targetEntry
             ? "Özel konuşma: yalnız bu yolcu duyar · en fazla 30 saniye"
-            : radioOn
+            : captainOnly
+              ? "Özel konuşma: yalnız şoför duyar · en fazla 30 saniye"
+              : radioOn
             ? "Sesinizi bütün servis duyar · en fazla 30 saniye"
             : "Şoförün cevabını duymak için yukarıdan sesi açın"}
         </p>
       )}
     </div>
+  );
+}
+
+function ChannelRow({
+  code,
+  title,
+  detail,
+  badge,
+  selected,
+  disabled = false,
+  onPick,
+}: {
+  code: string;
+  title: string;
+  detail: string;
+  badge: "herkes" | "özel";
+  selected: boolean;
+  disabled?: boolean;
+  onPick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      disabled={disabled}
+      onClick={onPick}
+      className={`grid min-h-14 w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-xl border px-3 py-2 text-left disabled:opacity-50 ${
+        selected ? "border-primary bg-primary/10" : "border-border bg-background"
+      }`}
+    >
+      <span
+        className={`font-mono text-sm font-semibold tabular-nums ${selected ? "text-primary" : "text-muted-foreground"}`}
+      >
+        {code}
+      </span>
+      <span className="min-w-0">
+        <span className="block truncate text-sm font-bold text-foreground">{title}</span>
+        <span className="block truncate text-[11px] text-muted-foreground">{detail}</span>
+      </span>
+      <span className="flex shrink-0 items-center gap-1.5">
+        <span
+          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+            badge === "herkes" ? "bg-live/15 text-live" : "bg-muted text-muted-foreground"
+          }`}
+        >
+          {badge}
+        </span>
+        {selected && <Check className="h-4 w-4 text-primary" aria-hidden="true" />}
+      </span>
+    </button>
   );
 }

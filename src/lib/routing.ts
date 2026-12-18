@@ -102,41 +102,47 @@ export interface RouteEtaResult {
   learnedLegs?: number;
 }
 
+type EtaPoint = { lat: number; lng: number; kind?: string; id?: string };
+
 /**
- * Güzergâha sadık ETA: servis konumundan hedefe kadar aradaki TÜM
+ * Süre hesabında kullanılacak nokta dizisi: araç + hedefe kadar SIRADAKİ noktalar.
+ * `pending` yalnızca henüz geçilmemiş noktaları içerir; geride kalan hiçbir nokta
+ * hesaba girmez (tek yönlü ilerleme). Hedef geçilmişse null döner.
+ */
+export function etaWaypoints(
+  from: { lat: number; lng: number },
+  pending: EtaPoint[],
+  targetId: string,
+): EtaPoint[] | null {
+  const targetIdx = pending.findIndex((p) => p.id === targetId);
+  if (targetIdx === -1) return null;
+  return [from, ...pending.slice(0, targetIdx + 1)];
+}
+
+/** Tahmini varış saati, "07:08" biçiminde (cihazın yerel saati). */
+export function arrivalClock(durationS: number, now: Date = new Date()): string {
+  const at = new Date(now.getTime() + Math.max(0, durationS) * 1000);
+  return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+}
+
+/**
+ * Güzergâha sadık ETA: servis konumundan hedefe kadar SIRADAKİ tüm
  * durak/rota noktalarından geçerek hesaplar ve ara duraklardaki
  * bekleme sürelerini ekler. Kuş uçuşu / doğrudan rota kullanılmaz.
+ * `pending`: henüz geçilmemiş noktalar, sırasıyla — geçilenler verilmez, böylece
+ * süre hiçbir zaman geride kalan duraklara geri dönmez.
  * stats verilirse durak araları için OSRM'nin teorik süresi yerine öğrenilmiş
  * gerçek ortalama kullanılır (o süre önceki duraktaki beklemeyi zaten içerir).
  */
 export async function getRouteEta(
   from: { lat: number; lng: number },
-  allPoints: { lat: number; lng: number; kind?: string; id?: string }[],
+  pending: EtaPoint[],
   targetId: string,
   stats?: TravelStats | null,
 ): Promise<RouteEtaResult | null> {
-  const targetIdx = allPoints.findIndex((p) => p.id === targetId);
-  if (targetIdx === -1) return null;
-
-  // Servisin güzergâhta bulunduğu en yakın nokta
-  let nearestIdx = 0;
-  let best = Infinity;
-  allPoints.forEach((p, i) => {
-    const d = haversineM(from, p);
-    if (d < best) {
-      best = d;
-      nearestIdx = i;
-    }
-  });
-
-  // Hedef geride kaldıysa doğrudan hesap
-  const startIdx = Math.min(nearestIdx + 1, targetIdx);
-  const between = targetIdx >= startIdx ? allPoints.slice(startIdx, targetIdx) : [];
-  const waypoints: { lat: number; lng: number; kind?: string; id?: string }[] = [
-    from,
-    ...between,
-    allPoints[targetIdx]!,
-  ];
+  const waypoints = etaWaypoints(from, pending, targetId);
+  if (!waypoints) return null;
+  const between = waypoints.slice(1, -1);
 
   const r = await getRoute(waypoints);
   if (!r) return null;

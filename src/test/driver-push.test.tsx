@@ -70,4 +70,23 @@ describe("yetkili şoför bildirimleri", () => {
       "fresh-session",
     );
   });
+  it("bağlantı kopup yeniden kurulunca aynı seferde bildirimler yinelenmez", async () => {
+    const getToken = vi.fn().mockResolvedValue("fresh-session");
+    const etas = { a: { durationS: 200 } };
+    const view = render(
+      <DriverPush running={true} etas={etas} getToken={getToken} tripId="trip-1" />,
+    );
+    await waitFor(() => expect(mocks.request).toHaveBeenCalledTimes(2));
+    expect(mocks.request).toHaveBeenCalledWith(
+      "send",
+      expect.objectContaining({ tripId: "trip-1", kind: "departure" }),
+      "fresh-session",
+    );
+    view.rerender(<DriverPush running={false} etas={{}} getToken={getToken} tripId="trip-1" />);
+    view.rerender(
+      <DriverPush running={true} etas={{ ...etas }} getToken={getToken} tripId="trip-1" />,
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mocks.request).toHaveBeenCalledTimes(2);
+  });
 });

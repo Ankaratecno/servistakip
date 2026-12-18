@@ -5,8 +5,11 @@ import { z } from "npm:zod@4";
 import {
   approachEligible,
   attendanceTarget,
+  approachBody,
+  departureAllowed,
   departureBody,
   reminderAllowed,
+  sendEventKey,
   tomorrowTurkey,
   travelAvgKmh,
   travelPlausible,
@@ -245,7 +248,7 @@ Deno.serve(async (request) => {
       if (data.action === "attendance-list") {
         const result = await db
           .from("ride_attendance")
-          .select("status,ride_date,period,push_subscriptions(stop_name,rider_name)")
+          .select("status,ride_date,period,push_subscriptions(stop_id,stop_name,rider_name)")
           .gte("ride_date", turkeyDate(now))
           .order("ride_date")
           .limit(500);
@@ -255,10 +258,18 @@ Deno.serve(async (request) => {
           attendance: result.data.map((r) => {
             const sub = (
               Array.isArray(r.push_subscriptions) ? r.push_subscriptions[0] : r.push_subscriptions
-            ) as { stop_name?: string | null; rider_name?: string | null } | null;
+            ) as {
+              stop_id?: string | null;
+              stop_name?: string | null;
+              rider_name?: string | null;
+            } | null;
             const who = sub?.rider_name?.trim();
             return {
               status: r.status,
+              // Şoför ekranı "durağı atla" önerisini bu alanlardan hesaplar.
+              stop_id: sub?.stop_id ?? null,
+              ride_date: r.ride_date,
+              period: r.period,
               stop_name: `${r.ride_date} ${r.period === "evening" ? "akşam" : "sabah"} · ${sub?.stop_name ?? "Durak seçilmedi"}${who ? ` · ${who}` : ""}`,
             };
           }),
@@ -278,6 +289,9 @@ Deno.serve(async (request) => {
       (!data.stopId || data.seconds === undefined || !approachEligible(data.seconds))
     )
       return reply({ error: "Yaklaşma için geçerli durak ve 5 dakika altı süre gerekiyor." }, 400);
+    // Hafta sonu şoför test yapsa da yolculara kalkış bildirimi gitmez.
+    if (data.action === "send" && data.kind === "departure" && !departureAllowed(now))
+      return reply({ sent: 0, skipped: "weekend" });
     const privateKey = Deno.env.get("VAPID_PRIVATE_KEY");
     const subject = Deno.env.get("VAPID_SUBJECT");
     if (!publicKey || !privateKey || !subject)
@@ -289,7 +303,7 @@ Deno.serve(async (request) => {
         ? evening
           ? `evening:${turkeyDate(now)}`
           : `night:${tomorrowTurkey(now)}`
-        : `${turkeyDate(now)}:${data.tripId}:${data.kind}:${data.stopId}`;
+        : sendEventKey(now, data.kind, data.tripId, data.stopId!);
     let sent = 0,
       failed = 0;
     const deadline = Date.now() + 20000;
@@ -340,7 +354,7 @@ Deno.serve(async (request) => {
                 }
               : {
                   title: "Servis durağınıza yaklaşıyor",
-                  body: `${sub.stop_name}: yaklaşık ${Math.max(1, Math.ceil(data.seconds! / 60))} dakika kaldı.`,
+                  body: approachBody(sub.stop_name ?? "Durağınız", data.seconds!),
                   url,
                   tag: eventKey,
                 };
@@ -349,7 +363,8 @@ Deno.serve(async (request) => {
           await webpush.sendNotification(
             { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
             JSON.stringify(payload),
-            { TTL: data.action === "nightly" ? 3600 : 120, timeout: 5000 },
+            // Urgency: high — kilit ekranına gecikmesiz düşsün.
+            { TTL: data.action === "nightly" ? 3600 : 120, timeout: 5000, urgency: "high" },
           );
           sent++;
         } catch (error: unknown) {

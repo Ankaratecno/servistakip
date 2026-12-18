@@ -8,7 +8,7 @@ export const SERVICE_INFO = {
   srcClasses: "1, 3, 5 + SINIF 1",
   vehicle: "Volkswagen Crafter",
   year: 2016,
-  operator: "Acrob Elektroland",
+  operator: "Elektroland Defence",
   route: "İnsafsız Kara Aracı Servis Güzergâhı",
 } as const;
 

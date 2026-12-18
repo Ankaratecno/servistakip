@@ -13,6 +13,7 @@ import { useEffect, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { registerServiceWorker } from "../lib/pwa";
+import { dismissSplash } from "../lib/splash";
 
 function NotFoundComponent() {
   return (
@@ -79,13 +80,13 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Acrob Elektroland – Servis Takip" },
+      { title: "Elektroland Defence – Servis Takip" },
       {
         name: "description",
         content:
           "Ankara servis güzergâhı canlı takip sistemi. Volkswagen Crafter 06 FNJ 165 aracının konumunu ve durağınıza kalan süreyi gerçek zamanlı görün.",
       },
-      { property: "og:title", content: "Acrob Elektroland – Servis Takip" },
+      { property: "og:title", content: "Elektroland Defence – Servis Takip" },
       {
         property: "og:description",
         content: "Ankara servis güzergâhı canlı takip: konum, hız ve durağınıza kalan süre.",
@@ -124,6 +125,10 @@ function RootShell({ children }: { children: ReactNode }) {
         <HeadContent />
       </head>
       <body>
+        {/* Açılış ekranı: sunucudan gelen HTML'de hazır, dismissSplash kapatır. */}
+        <div id="app-splash" className="app-splash" aria-hidden="true">
+          <img src="/splash.webp" alt="" fetchPriority="high" decoding="sync" />
+        </div>
         {children}
         <Scripts />
       </body>
@@ -137,6 +142,7 @@ function RootComponent() {
   // YAPILACAKLAR3 #48: çevrimdışı kabuk (tünelde sayfa yenilense de açılsın)
   useEffect(() => {
     registerServiceWorker();
+    dismissSplash();
   }, []);
 
   return (

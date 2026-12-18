@@ -1,10 +1,20 @@
 import DriverSheet from "@/components/DriverSheet";
+import { startSilentCarrier } from "@/lib/media-session";
 import DriverPush from "@/components/DriverPush";
-import { ingestTravelFix, initialTravelState, sendTravelRecord } from "@/lib/travel-learning";
+import {
+  flushTravelQueue,
+  ingestTravelFix,
+  initialTravelState,
+  queuedTravelCount,
+  sendTravelRecord,
+  type QueueResult,
+} from "@/lib/travel-learning";
+import { beginTrip, endTrip, readTrip, saveTripPlan } from "@/lib/trip-session";
+import DriverSessionAlert from "@/components/DriverSessionAlert";
 import { loadResume, saveResume, clearResume, type ResumePoint } from "@/lib/resume";
 import Garage from "@/components/Garage";
 import { readVehicle, saveVehicle, type VehicleId } from "@/lib/vehicles";
-import { usePassedStops, useTrimmedRoutePath } from "@/lib/passed-stops";
+import { clearStoredPassed, usePassedStops, useTrimmedRoutePath } from "@/lib/passed-stops";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bell, BusFront, Gauge, Map as MapIcon, Radio, Route as RouteIcon } from "lucide-react";
@@ -24,6 +34,7 @@ import {
 } from "@/lib/peer-config";
 import { keepScreenAwake, releaseScreenAwake } from "@/lib/wake-lock";
 import { ClientOnly } from "@/components/ClientOnly";
+import { holdUpdate } from "@/lib/app-version";
 import { Button } from "@/components/ui/button";
 import { DRIVER_PEER_ID, SERVICE_INFO } from "@/lib/service-config";
 import {
@@ -31,8 +42,17 @@ import {
   driverSignIn,
   driverSignOut,
   hasDriverSession,
+  onDriverSessionLost,
 } from "@/lib/driver-auth";
 import { getStops, resolveRoute, type Stop } from "@/lib/stops";
+import {
+  absenceText,
+  absentFromList,
+  absentFromRiders,
+  mergeAbsent,
+  nextAbsence,
+} from "@/lib/stop-riders";
+import { pushRequest } from "@/lib/web-push";
 import { formatEta, getRoute, getRouteEta, type RouteEtaResult } from "@/lib/routing";
 import {
   beep,
@@ -134,12 +154,12 @@ import { useFog } from "@/hooks/use-fog";
 export const Route = createFileRoute("/driver")({
   head: () => ({
     meta: [
-      { title: "Şoför Paneli – Acrob Elektroland" },
+      { title: "Şoför Paneli – Elektroland Defence" },
       {
         name: "description",
         content: "Servis şoförü kontrol paneli. Plaka doğrulaması ile konum yayınını başlatın.",
       },
-      { property: "og:title", content: "Şoför Paneli – Acrob Elektroland" },
+      { property: "og:title", content: "Şoför Paneli – Elektroland Defence" },
       {
         property: "og:description",
         content: "06 FNJ 165 servis aracı için konum yayını ve şoför kontrol paneli.",
@@ -305,6 +325,11 @@ function DriverApp({
   const swipeBlockedRef = useRef(false);
   const [plate] = useState(SERVICE_INFO.plate);
   const [running, setRunning] = useState(false);
+  // Sefer sürerken yeni sürüm sayfayı yenilemez (yayın kesilmesin); sefer bitince uygulanır.
+  useEffect(() => {
+    holdUpdate("sefer", running);
+    return () => holdUpdate("sefer", false);
+  }, [running]);
   const [error, setError] = useState<string | null>(null);
   const [position, setPosition] = useState<GeolocationPosition | null>(null);
   const [peerReady, setPeerReady] = useState(false);
@@ -317,15 +342,24 @@ function DriverApp({
   // burada varsayılan olarak "ATLANDI" gelir ama şoför gerektiğinde tek dokunuşla
   // güzergâha geri alabilir (admin paneline uğramadan).
   const [allStops] = useState<Stop[]>(() => getStops());
-  const [startStopId, setStartStopId] = useState<string>("");
-  const [skipped, setSkipped] = useState<Set<string>>(
-    () =>
-      new Set(
-        getStops()
-          .filter((s) => !s.active)
-          .map((s) => s.id),
-      ),
+  // Bitirilmemiş bugünkü sefer: sayfa yenilense de aynı kimlik ve aynı planla sürer.
+  const [savedTrip] = useState(() => readTrip());
+  const [startStopId, setStartStopId] = useState<string>(() =>
+    savedTrip && allStops.some((s) => s.id === savedTrip.startStopId) ? savedTrip.startStopId : "",
   );
+  const [skipped, setSkipped] = useState<Set<string>>(() =>
+    savedTrip
+      ? new Set(savedTrip.skipped.filter((id) => allStops.some((s) => s.id === id)))
+      : new Set(allStops.filter((s) => !s.active).map((s) => s.id)),
+  );
+  const planRef = useRef({ startStopId, skipped });
+  planRef.current = { startStopId, skipped };
+  const [tripId, setTripId] = useState(savedTrip?.id ?? "");
+  // Sefer bitirilince artar: geçilen duraklar baştan başlar.
+  const [tripEpoch, setTripEpoch] = useState(0);
+  // Şoför oturumu düştüyse kayıtlar telefonda bekler ve uyarı çıkar.
+  const [sessionLost, setSessionLost] = useState(false);
+  const [queuedRecords, setQueuedRecords] = useState(0);
   const riderGroups = useMemo(
     () =>
       groupRiders(
@@ -348,6 +382,8 @@ function DriverApp({
   const tabRef = useRef(0);
   tabRef.current = tab;
   const toastTimerRef = useRef<number | null>(null);
+  // Sefer boyunca kilit ekranı kartı ve arka plan sesi açık kalır.
+  useEffect(() => (running ? startSilentCarrier() : undefined), [running]);
   // Uyarı sekmesi açıldığında rozet sıfırlanır
   useEffect(() => {
     if (tab === 2) setUnreadAlerts(0);
@@ -363,12 +399,37 @@ function DriverApp({
   const runningRef = useRef(false);
   // Gerçek durak süresi öğrenimi: her seferin kendi kimliği ve varış durumu.
   const travelRef = useRef(initialTravelState());
-  const travelTripRef = useRef("");
+  const travelTripRef = useRef(savedTrip?.id ?? "");
+  /** Bugünkü seferi sürdürür; yoksa (ilk başlatma ya da yeni gün) yenisini açar. */
+  const syncTrip = () => {
+    const trip = beginTrip(planRef.current);
+    if (trip.id === travelTripRef.current) return;
+    travelTripRef.current = trip.id;
+    travelRef.current = initialTravelState();
+    setTripId(trip.id);
+  };
+  const noteQueue = (result: QueueResult) => {
+    setQueuedRecords(queuedTravelCount());
+    if (result === "session") setSessionLost(true);
+  };
+  const flushQueue = () => void flushTravelQueue(driverAccessToken).then(noteQueue);
+  useEffect(() => onDriverSessionLost(() => setSessionLost(true)), []);
   useEffect(() => {
     if (!running) return;
-    travelRef.current = initialTravelState();
-    travelTripRef.current = crypto.randomUUID();
+    // Önceki kopmadan kalan kayıtlar; gece boyu açık kalan sayfada yeni günün seferi.
+    flushQueue();
+    const id = window.setInterval(syncTrip, 60_000);
+    window.addEventListener("online", flushQueue);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("online", flushQueue);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running]);
+  // Başlangıç durağı ve atlanan duraklar seferle birlikte saklanır.
+  useEffect(() => {
+    if (running && tripId) saveTripPlan(startStopId, skipped);
+  }, [running, tripId, startStopId, skipped]);
   const prevChargingRef = useRef<boolean | null>(null);
   const idRetryRef = useRef(0);
   const startRef = useRef<() => void>(() => undefined);
@@ -448,10 +509,64 @@ function DriverApp({
     ? { lat: position.coords.latitude, lng: position.coords.longitude }
     : null;
   const foggy = useFog(busPos);
-  const passedIds = usePassedStops(stops, busPos, position?.coords.accuracy ?? null);
+  const passedIds = usePassedStops(stops, busPos, position?.coords.accuracy ?? null, {
+    speedKmh: liveSpeed,
+    trip: true,
+    resetKey: tripEpoch,
+  });
   const activeStops = useMemo(() => stops.filter((s) => !passedIds.has(s.id)), [stops, passedIds]);
+
+  // "Gelmeyeceğim" uyarısı: yoklama listesi (bildirimden verilen cevaplar) ve
+  // canlı hattaki cevaplar birleşir; durağın bütün yolcuları yoksa atlama önerilir.
+  const [listAbsent, setListAbsent] = useState<Record<string, number>>({});
+  const [handledAbsent, setHandledAbsent] = useState<Record<string, number>>({});
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const result = await pushRequest("attendance-list", {}, await driverAccessToken());
+        if (!cancelled) setListAbsent(absentFromList(result.attendance ?? [], new Date()));
+      } catch {
+        /* oturum ya da bağlantı yoksa canlı hattaki cevaplar yeter */
+      }
+    };
+    void load();
+    const id = window.setInterval(() => void load(), 90_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [running]);
+  const absence = useMemo(
+    () =>
+      nextAbsence(
+        activeStops.filter((s) => s.kind === "stop").map((s) => s.id),
+        mergeAbsent(listAbsent, absentFromRiders(riders)),
+        handledAbsent,
+        new Date(),
+      ),
+    [activeStops, listAbsent, riders, handledAbsent],
+  );
+  const absenceStop = absence ? allStops.find((s) => s.id === absence.stopId) : undefined;
+  const absenceKey = absence ? `${absence.stopId}:${absence.absent}` : "";
+  useEffect(() => {
+    if (absenceKey) playAbsentAlert();
+  }, [absenceKey]);
+  const closeAbsence = (skip: boolean) => {
+    if (!absence) return;
+    setHandledAbsent((prev) => ({ ...prev, [absence.stopId]: absence.absent }));
+    if (skip) setSkipped((prev) => new Set(prev).add(absence.stopId));
+  };
+  // Son geçilen nokta: sayfa yenilenince çizgi oradan kırpılmaya devam eder.
+  const lastPassed = useMemo(() => {
+    for (let i = stops.length - 1; i >= 0; i--) {
+      const s = stops[i]!;
+      if (passedIds.has(s.id)) return { lat: s.lat, lng: s.lng };
+    }
+    return null;
+  }, [stops, passedIds]);
   // 17. madde: rota kırpma artık throttle'lı ve son indeksten devam ediyor
-  const activeRoutePath = useTrimmedRoutePath(routePath, busPos);
+  const activeRoutePath = useTrimmedRoutePath(routePath, busPos, 1200, lastPassed);
 
   useEffect(() => {
     const visibleStops = activeStops.filter((stop) => stop.kind === "stop");
@@ -463,15 +578,16 @@ function DriverApp({
 
   // Yolcu ekranıyla aynı güzergâh servisini kullan: ara duraklar ve bekleme süreleri dahildir.
   useEffect(() => {
-    if (!busPos || stops.length === 0) {
+    if (!busPos || activeStops.length === 0) {
       setMapStopEtas({});
       return;
     }
     let cancelled = false;
-    const visibleStops = stops.filter((stop) => stop.kind === "stop");
+    // Yalnızca sıradaki noktalar: geride kalan duraklar süre hesabına girmez.
+    const visibleStops = activeStops.filter((stop) => stop.kind === "stop");
     void Promise.all(
       visibleStops.map(
-        async (stop) => [stop.id, await getRouteEta(busPos, stops, stop.id)] as const,
+        async (stop) => [stop.id, await getRouteEta(busPos, activeStops, stop.id)] as const,
       ),
     ).then((results) => {
       if (cancelled) return;
@@ -484,7 +600,7 @@ function DriverApp({
     return () => {
       cancelled = true;
     };
-  }, [busPos?.lat, busPos?.lng, stops]);
+  }, [busPos?.lat, busPos?.lng, activeStops]);
   // D bölümü (#32/#36/#37): yol mesafesi + sıradaki durak + geçilince kilit sıfırlama
   const passedRef = useRef<Set<string>>(new Set());
   passedRef.current = passedIds;
@@ -544,7 +660,13 @@ function DriverApp({
       try {
         if (!c.open) return;
         const you = riders.find((r) => r.peerId === c.peer)?.code ?? null;
-        const payload: RosterPayload = { type: "roster", you, entries, ts: Date.now() };
+        const payload: RosterPayload = {
+          type: "roster",
+          you,
+          entries,
+          privateLine: true,
+          ts: Date.now(),
+        };
         c.send(payload);
       } catch {
         /* ignore */
@@ -553,6 +675,25 @@ function DriverApp({
   }, [riders]);
 
   const routePayload = () => ({ type: "route" as const, stops: stopsRef.current, ts: Date.now() });
+
+  // Geçilen noktalar yolculara da gider: sefere sonradan katılan yolcu geriden başlamaz.
+  const passedPayload = () => ({
+    type: "passed" as const,
+    ids: [...passedRef.current],
+    ts: Date.now(),
+  });
+  useEffect(() => {
+    if (!running || passedIds.size === 0) return;
+    const payload = { type: "passed" as const, ids: [...passedIds], ts: Date.now() };
+    connectionsRef.current.forEach((c) => {
+      try {
+        if (c.open) c.send(payload);
+      } catch {
+        /* ignore */
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [passedIds, running]);
 
   const broadcastRoute = () => {
     const payload = routePayload();
@@ -736,7 +877,7 @@ function DriverApp({
         stopsRef.current,
       );
       if (passage)
-        void sendTravelRecord(travelTripRef.current, passage, driverAccessToken).catch(() => {});
+        void sendTravelRecord(travelTripRef.current, passage, driverAccessToken).then(noteQueue);
     }
     stopsRef.current
       .filter((s) => s.kind === "stop")
@@ -921,6 +1062,7 @@ function DriverApp({
       setPeerReady(true);
       setSignalOk(true);
       setSignalRetry(0);
+      syncTrip();
       setRunning(true);
       setTab(0);
       runningRef.current = true;
@@ -988,6 +1130,7 @@ function DriverApp({
         // Aktif güzergâhı ve son bilinen konumu hemen gönder
         try {
           conn.send(routePayload());
+          if (passedRef.current.size > 0) conn.send(passedPayload());
         } catch {
           /* ignore */
         }
@@ -1333,6 +1476,15 @@ function DriverApp({
     }
     restartAttemptRef.current = 0;
     setRecovering(false);
+    // Sefer yalnızca burada biter: kimlik, plan ve geçilen duraklar sıfırlanır.
+    endTrip();
+    clearStoredPassed();
+    void clearResume();
+    setResume(null);
+    travelTripRef.current = "";
+    travelRef.current = initialTravelState();
+    setTripId("");
+    setTripEpoch((n) => n + 1);
     stopInternal();
   };
 
@@ -1587,17 +1739,28 @@ function DriverApp({
             </Suspense>
           </div>
           {!cockpitOn && <DriverInfoBadge speaker={speaker} />}
-          <button
-            type="button"
-            aria-label="Hız göstergesini büyüt"
-            onClick={() => setSpeedBig((value) => !value)}
-            className={`absolute left-3 top-5 z-[500] flex flex-col items-center justify-center rounded-full border border-primary/50 bg-card/95 text-primary shadow-lg backdrop-blur ${speedBig ? "h-16 w-16" : "h-12 w-12"}`}
-          >
-            <span className={speedBig ? "text-2xl font-black" : "text-xl font-black"}>
-              {Math.round(speedKmh)}
-            </span>
-            <span className="text-[8px] font-bold">km/s</span>
-          </button>
+          <div className="absolute left-3 top-5 z-[500] flex flex-col items-center gap-1.5">
+            <button
+              type="button"
+              aria-label="Hız göstergesini büyüt"
+              onClick={() => setSpeedBig((value) => !value)}
+              className={`flex flex-col items-center justify-center rounded-full border border-primary/50 bg-card/95 text-primary shadow-lg backdrop-blur ${speedBig ? "h-16 w-16" : "h-12 w-12"}`}
+            >
+              <span className={speedBig ? "text-2xl font-black" : "text-xl font-black"}>
+                {Math.round(speedKmh)}
+              </span>
+              <span className="text-[8px] font-bold">km/s</span>
+            </button>
+            {/* Bağlı yolcu sayısı: şoför haritadan gözünü ayırmadan görsün diye hızın altında, yeşil. */}
+            <div
+              role="status"
+              aria-label={`${riders.length} yolcu takip ediyor`}
+              className="flex min-w-12 flex-col items-center rounded-2xl border border-live/60 bg-card/95 px-2 py-1 leading-none text-live shadow-lg backdrop-blur"
+            >
+              <span className="text-2xl font-black tabular-nums">{riders.length}</span>
+              <span className="mt-0.5 text-[8px] font-bold uppercase">yolcu</span>
+            </div>
+          </div>
           {!cockpitOn && (
             <DriverSheet
               stops={activeStops}
@@ -1655,6 +1818,7 @@ function DriverApp({
             etas={pushEtas}
             getToken={driverAccessToken}
             onSignOut={onSignOut}
+            {...(tripId ? { tripId } : {})}
           />
           {!running ? (
             <div className="w-full">
@@ -1881,7 +2045,61 @@ function DriverApp({
           )}
         </div>
       </main>
-      {running && alertToast && (
+      {absence && absenceStop && (
+        <div
+          role="alertdialog"
+          aria-label="Yolcu gelmiyor"
+          className="absolute inset-x-2 bottom-[calc(68px_+_env(safe-area-inset-bottom))] z-[610] rounded-2xl border border-destructive/70 bg-card px-4 py-3 shadow-lg"
+        >
+          <div className="flex items-center gap-3">
+            <span aria-hidden="true" className="text-xl">
+              🙅
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-base font-bold">{absenceStop.name}</span>
+              <span className="block text-sm text-muted-foreground">{absenceText(absence)}</span>
+            </span>
+          </div>
+          <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+            {absence.canSkip ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => closeAbsence(true)}
+                  className="min-h-12 rounded-xl bg-destructive px-3 text-sm font-bold text-destructive-foreground"
+                >
+                  Durağı ve Deturu Atla
+                </button>
+                <button
+                  type="button"
+                  onClick={() => closeAbsence(false)}
+                  className="min-h-12 rounded-xl border border-border px-5 text-sm font-semibold"
+                >
+                  Yoksay
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => closeAbsence(false)}
+                className="col-span-2 min-h-12 rounded-xl border border-border px-5 text-sm font-semibold"
+              >
+                Tamam, durağa uğrayacağım
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {sessionLost && (
+        <DriverSessionAlert
+          queued={queuedRecords}
+          onSignedIn={() => {
+            setSessionLost(false);
+            flushQueue();
+          }}
+        />
+      )}
+      {running && alertToast && !absence && (
         <button
           type="button"
           onClick={() => {

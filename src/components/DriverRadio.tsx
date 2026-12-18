@@ -69,7 +69,7 @@ import {
   saveTracks,
   type LibraryState,
 } from "@/lib/driver-library";
-import { STATIONS, stationBadge, stationOf, type StationId } from "@/lib/stations";
+import { OPENING_STATION, STATIONS, stationBadge, stationOf, type StationId } from "@/lib/stations";
 
 export { RequestDisplay } from "@/components/RequestDisplay";
 
@@ -102,7 +102,7 @@ export default function DriverRadio({
   /** Telsizde konuşan değişince çağrılır; şoför bunu bütün yolculara duyurur. */
   /** toPeerId verilirse yalnız o yolcuya (özel konuşma), verilmezse herkese duyurulur. */
   onSpeaker?: (payload: TelsizSpeakerPayload, toPeerId?: string) => void;
-  /** Bağlı yolcular; telsiz kanalları (0601…) bu listeden çıkar. */
+  /** Bağlı yolcular; telsiz kanalları (0602…) bu listeden çıkar. */
   riders?: Rider[];
 }) {
   // Telsiz kanalı: null genel servis, peer kimliği o yolcuyla özel konuşma.
@@ -135,8 +135,8 @@ export default function DriverRadio({
   const [monitor, setMonitor] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   /** Şu an yayında olan istasyon (Elektro / Enterasan / Telsiz). */
-  const [station, setStation] = useState<StationId>("elektro");
-  const stationRef = useRef<StationId>("elektro");
+  const [station, setStation] = useState<StationId>(OPENING_STATION);
+  const stationRef = useRef<StationId>(OPENING_STATION);
   stationRef.current = station;
   const jingleOn = true;
   const jingleEvery = 3;
@@ -492,8 +492,12 @@ export default function DriverRadio({
         return;
       }
       incomingRef.current = call;
-      // Yolcu sesi bütün servise duyurulur; şoför o yolcuyu özel kanala aldıysa yalnız şoför duyar.
-      const isPublic = riderSpeechIsPublic(targetRef.current, call.peer);
+      // Yolcu sesi bütün servise duyurulur; yolcu kaptanla özel hattı seçtiyse ya da
+      // şoför o yolcuyu özel kanala aldıysa yalnız şoför duyar.
+      const askedPrivate = call.metadata?.private === true;
+      const isPublic = riderSpeechIsPublic(targetRef.current, call.peer, askedPrivate);
+      // Özel arayan yolcuya cevap da özel gitsin: şoförün kanalı o yolcuya geçer.
+      if (askedPrivate) setTargetPeer(call.peer);
       let mix: MediaStreamAudioSourceNode | null = null;
       let meterTap: MediaStreamAudioSourceNode | null = null;
       let player: HTMLAudioElement | null = null;
@@ -568,9 +572,9 @@ export default function DriverRadio({
             mix.connect(destRef.current);
             callEveryone();
           }
-          setReceiving(
-            typeof call.metadata?.label === "string" ? call.metadata.label.slice(0, 60) : "Yolcu",
-          );
+          const callerLabel =
+            typeof call.metadata?.label === "string" ? call.metadata.label.slice(0, 60) : "Yolcu";
+          setReceiving(askedPrivate ? `${callerLabel} · ÖZEL` : callerLabel);
           onSpeaker?.(
             {
               type: "telsiz-speaker",
@@ -1423,19 +1427,20 @@ export default function DriverRadio({
     station,
     ts: Date.now(),
   };
+  const stationButtons = STATIONS.map((item) => (
+    <button
+      type="button"
+      key={item.id}
+      aria-pressed={item.id === station}
+      onClick={() => void switchStation(item.id)}
+      className={`min-h-8 min-w-0 flex-1 truncate rounded-full border px-2 text-[10px] font-bold ${item.id === station ? "border-primary text-primary" : "border-border text-muted-foreground"}`}
+    >
+      {item.short}
+    </button>
+  ));
   const stationChips = (
     <div className="mt-2 flex justify-center gap-2" aria-label="Radyo istasyonu">
-      {STATIONS.map((item) => (
-        <button
-          type="button"
-          key={item.id}
-          aria-pressed={item.id === station}
-          onClick={() => void switchStation(item.id)}
-          className={`min-h-8 min-w-0 flex-1 rounded-full border px-2 text-[10px] font-bold ${item.id === station ? "border-primary text-primary" : "border-border text-muted-foreground"}`}
-        >
-          {item.short}
-        </button>
-      ))}
+      {stationButtons}
     </div>
   );
   return (
@@ -1510,24 +1515,33 @@ export default function DriverRadio({
           </button>
         }
 
+        playNote={`${listeningCount} dinliyor`}
         playbackControls={
-          <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
+          // İstasyon kutuları müzik çalarken de ekranda kalır; ayrı satır açmadan parça oklarının arasında durur.
+          <div
+            className="mt-1 flex items-center gap-2 text-muted-foreground"
+            onTouchStart={(e) => e.stopPropagation()}
+          >
             <button
               type="button"
               onClick={prev}
               disabled={!tracks.length}
-              className="min-h-6 disabled:opacity-40"
+              aria-label="Önceki parça"
+              className="min-h-8 shrink-0 px-1 text-sm disabled:opacity-40"
             >
-              ⏮ Önceki
+              ⏮
             </button>
-            <span>{listeningCount} dinliyor</span>
+            <div className="flex min-w-0 flex-1 gap-2" aria-label="Radyo istasyonu">
+              {stationButtons}
+            </div>
             <button
               type="button"
               onClick={next}
               disabled={!tracks.length}
-              className="min-h-6 disabled:opacity-40"
+              aria-label="Sonraki parça"
+              className="min-h-8 shrink-0 px-1 text-sm disabled:opacity-40"
             >
-              Sonraki ⏭
+              ⏭
             </button>
           </div>
         }
@@ -1635,7 +1649,6 @@ export default function DriverRadio({
             </button>
           </div>
           <div className="radio-sheet-content">
-            {stationChips}
             {!talkOnly && (
               <label className="block py-3 text-sm font-semibold">
                 Müzik dosyaları seç

@@ -64,7 +64,7 @@ jobs:
           RewriteRule . /index.html [L]
           </IfModule>
           <IfModule mod_headers.c>
-          <FilesMatch "^(sw\.js|index\.html|manifest\.webmanifest)$">
+          <FilesMatch "^(sw\.js|index\.html|manifest\.webmanifest|version\.json)$">
           Header set Cache-Control "no-cache"
           </FilesMatch>
           </IfModule>

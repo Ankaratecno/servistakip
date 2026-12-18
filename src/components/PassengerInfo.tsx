@@ -2,6 +2,7 @@ import { RefreshCw } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { useWeatherNow } from "@/components/WeatherCard";
 import type { LiveStatus } from "@/lib/peer-config";
+import { APP_BUILD } from "@/lib/app-version";
 import { SERVICE_INFO } from "@/lib/service-config";
 import { describeCode, driveHint } from "@/lib/weather";
 
@@ -181,6 +182,11 @@ export default function PassengerInfo({
           <Switch checked={big} onCheckedChange={onBig} />
         </label>
       </div>
+      {APP_BUILD && (
+        <p className="mt-auto pt-2 text-center font-mono text-[10px] text-muted-foreground">
+          Sürüm {APP_BUILD}
+        </p>
+      )}
     </div>
   );
 }

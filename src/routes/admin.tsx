@@ -19,16 +19,16 @@ const MapView = lazy(() => import("@/components/MapView"));
 export const Route = createFileRoute("/admin")({
   head: () => ({
     meta: [
-      { title: "Durak Yönetimi – Acrob Elektroland" },
+      { title: "Durak Yönetimi – Elektroland Defence" },
       {
         name: "description",
         content: "Servis güzergâhındaki durakları ekleyin, silin ve sıralayın.",
       },
-      { property: "og:title", content: "Durak Yönetimi – Acrob Elektroland" },
+      { property: "og:title", content: "Durak Yönetimi – Elektroland Defence" },
       {
         property: "og:description",
         content:
-          "Acrob Elektroland servis güzergâhını duraklar ve yol noktalarıyla harita üzerinde yönetin.",
+          "Elektroland Defence servis güzergâhını duraklar ve yol noktalarıyla harita üzerinde yönetin.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },

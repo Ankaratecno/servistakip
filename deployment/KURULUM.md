@@ -39,7 +39,7 @@ on conflict (user_id) do nothing;
 
 Şoför ekranındaki Rota sekmesinde “Bildirim Hesabına Giriş” alanından bu e-posta ve şifreyle giriş yapın. Mevcut şoför ekranı şifresi bildirim göndermeye yetmez; o ekranın önceki davranışı değiştirilmedi.
 
-Yayın başlangıcında her durağın ilk geçerli süre hesabı gelince, yalnızca o durağın yolcularına “Servis hareket etti; durağınıza yaklaşık X dakika kaldı” bildirimi yollar. Süre henüz hesaplanmadıysa uydurma süre göndermez, hesaplamayı bekler; etkin ve henüz geçilmemiş duraklar için 5 dakika veya altındaki kalan süre yaklaşma bildirimi yollar. Aynı yayın olayı ve cihaz için başarılı teslimat tekrarlanmaz. Hesap oturumu yalnızca bellekte tutulur; sayfa yenilenince yeniden giriş gerekir. Yayın yenilenip yeni yayın kimliği oluşturulursa yeni hareket bildirimi oluşabilir. Oturum süresi dolarsa yeniden giriş gerekir.
+Yayın başlangıcında her durağın ilk geçerli süre hesabı gelince, yalnızca o durağın yolcularına “Servis hareket etti; durağınıza yaklaşık X dakika kaldı” bildirimi yollar. Süre henüz hesaplanmadıysa uydurma süre göndermez, hesaplamayı bekler; etkin ve henüz geçilmemiş duraklar için 5 dakika veya altındaki kalan süre yaklaşma bildirimi yollar. Aynı yayın olayı ve cihaz için başarılı teslimat tekrarlanmaz. Hesap oturumu yalnızca bellekte tutulur; sayfa yenilenince yeniden giriş gerekir. “Servis hareket etti” bildirimi yalnızca hafta içi (pazartesi–cuma) ve her durağın yolcusuna günde yalnızca bir kez gider; yayın kopsa, sayfa yenilense veya yeni yayın kimliği oluşsa da tekrarlanmaz. Bildirimler `Urgency: high` ile gönderilir. Oturum süresi dolarsa yeniden giriş gerekir.
 
 ## 5. Gece 22:00 zamanlaması
 
@@ -73,3 +73,9 @@ Lovable önizlemesinde gerçek Push aboneliği yapılmaz. Arayüz ve zaman/süre
 Supabase SQL Editor'de `durak-ogrenme.sql` dosyasının tamamını çalıştırın (tekrar çalıştırmak zararsızdır, kayıt silmez). Ardından `servistakip-push` işlevini güncel `index.ts` ve `rules.ts` dosyalarıyla yeniden yayınlayın.
 
 Şoför seferdeyken her durağa 50 metre yaklaştığında (GPS doğruluğu 35 metreden iyi ve art arda 2 iyi konum) önceki duraktan geçen süre, mesafe ve ortalama hız `durak_gecisleri` tablosuna yazılır. Tabloya yalnız işlev erişir. Yolcu ekranındaki kalan süre, durak araları için son 5 günün gerçek ortalamasını kullanır; henüz kayıt olmayan durak aralarında eskisi gibi harita tahmini kalır.
+
+## Şoför ekranındaki "Durağı ve Deturu Atla" uyarısı
+
+Bildirimden verilen "Gelmeyeceğim" cevaplarının şoför ekranında uyarı olarak çıkması için
+`servistakip-push/index.ts` dosyasının güncel hali yeniden yüklenmelidir (yoklama listesi artık
+durak kimliğini de döndürür). Yüklenmezse yalnızca yolcunun uygulama açıkken verdiği cevaplar görünür.

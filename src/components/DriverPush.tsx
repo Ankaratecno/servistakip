@@ -6,7 +6,10 @@ export default function DriverPush({
   etas,
   getToken,
   onSignOut,
+  tripId,
 }: {
+  /** Sefer kimliği: bağlantı kopup yeniden kurulunca değişmez, bildirimler yinelenmez. */
+  tripId?: string;
   running: boolean;
   etas: Record<string, { durationS: number }>;
   /** Şoför oturumundan güncel erişim anahtarı; verilirse ayrı giriş formu gösterilmez. */
@@ -28,7 +31,12 @@ export default function DriverPush({
   const sent = useRef(new Set<string>());
   const inFlight = useRef(new Set<string>());
   useEffect(() => {
-    if (running && !previous.current) {
+    if (tripId) {
+      if (trip.current !== tripId) {
+        trip.current = tripId;
+        sent.current.clear();
+      }
+    } else if (running && !previous.current) {
       trip.current = crypto.randomUUID();
       sent.current.clear();
     }
@@ -40,7 +48,11 @@ export default function DriverPush({
       try {
         const result = await pushRequest("send", { tripId: trip.current, ...data }, await access());
         sent.current.add(key);
-        setMessage(`Bildirim gönderildi: ${result.sent ?? 0} cihaz.`);
+        setMessage(
+          result.skipped === "weekend"
+            ? "Hafta sonu: yolculara kalkış bildirimi gönderilmez."
+            : `Bildirim gönderildi: ${result.sent ?? 0} cihaz.`,
+        );
       } catch (error) {
         setMessage(error instanceof Error ? error.message : "Bildirim gönderilemedi.");
       } finally {
@@ -62,7 +74,7 @@ export default function DriverPush({
         });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [running, token, etas]);
+  }, [running, token, etas, tripId]);
   return (
     <section className="panel p-5" aria-label="Bildirim yönetimi">
       <h2 className="hud-label mb-3">Yolcu yoklaması</h2>

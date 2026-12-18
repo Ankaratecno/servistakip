@@ -1,3 +1,4 @@
+import vanImage from "@/assets/servis-araci.webp";
 import { usePassengerPush } from "@/components/PassengerPush";
 import PassengerInfo from "@/components/PassengerInfo";
 import PassengerRadio from "@/components/PassengerRadio";
@@ -5,6 +6,7 @@ import PassengerSheet from "@/components/PassengerSheet";
 import { DEFAULT_VEHICLE, isVehicleId } from "@/lib/vehicles";
 import { usePassedStops, useTrimmedRoutePath } from "@/lib/passed-stops";
 import { readLastKnown, saveLastKnown, type LastKnownState } from "@/lib/pwa";
+import { holdUpdate } from "@/lib/app-version";
 
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -27,7 +29,7 @@ import {
 import { ClientOnly } from "@/components/ClientOnly";
 import { DRIVER_PEER_ID, SERVICE_INFO } from "@/lib/service-config";
 import { getActiveStops, type Stop } from "@/lib/stops";
-import { getRoute, getRouteEta, formatEta, type RouteEtaResult } from "@/lib/routing";
+import { arrivalClock, getRoute, getRouteEta, formatEta, type RouteEtaResult } from "@/lib/routing";
 import { loadTravelStats, type TravelStats } from "@/lib/travel-stats";
 import { onSpeaking, speak } from "@/lib/voice-alert";
 import { resumeSharedAudio, sharedAudioContext } from "@/lib/audio-context";
@@ -58,7 +60,8 @@ import {
 
 import type { RadioAckPayload, RadioRequestPayload, RadioStatePayload } from "@/lib/radio";
 import type { PresencePayload } from "@/lib/riders";
-import { setNowPlaying, setPlaybackState } from "@/lib/media-session";
+import { setNowPlaying, setPlaybackState, startSilentCarrier } from "@/lib/media-session";
+import { onPushOpen } from "@/lib/push-open";
 import type { MediaConnection } from "peerjs";
 import DataSheet from "@/components/DataSheet";
 import DriverInfoBadge from "@/components/DriverInfoBadge";
@@ -75,13 +78,13 @@ import { useFog } from "@/hooks/use-fog";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Servis Takip – Acrob Elektroland" },
+      { title: "Servis Takip – Elektroland Defence" },
       {
         name: "description",
         content:
           "Servisin durağınıza kaç dakika sonra geleceğini canlı görün. Ankara güzergâhı, gerçek zamanlı konum ve hız takibi.",
       },
-      { property: "og:title", content: "Servis Takip – Acrob Elektroland" },
+      { property: "og:title", content: "Servis Takip – Elektroland Defence" },
       {
         property: "og:description",
         content:
@@ -125,74 +128,58 @@ interface DriverRoutePayload {
   ts: number;
 }
 
-function PassengerPage() {
-  // Harita kodu giriş ekranındayken arka planda indirilir; harita açılınca beklenmez.
-  useEffect(() => {
-    void import("@/components/MapView");
-  }, []);
-  return (
-    <ClientOnly fallback={<LoadingShell />}>
-      <PassengerGate />
-    </ClientOnly>
-  );
+/** Şoförün geçtiği durak ve ROTA noktaları. */
+interface DriverPassedPayload {
+  type: "passed";
+  ids: string[];
+  ts: number;
 }
 
-function LoadingShell() {
-  return (
-    <div className="min-h-screen flex items-center justify-center">
-      <div className="hud-label">Yükleniyor...</div>
-    </div>
-  );
+/** Harita kodunun arka planda inmeye başlamasından önce giriş fotoğrafına tanınan süre. */
+const MAP_PRELOAD_DELAY_MS = 1500;
+
+function PassengerPage() {
+  // Giriş ekranı ilk HTML'de gelir; servis fotoğrafı uygulama kodunu beklemez.
+  // Harita kodu fotoğrafla yarışmasın diye biraz sonra arka planda indirilir.
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      void import("@/components/MapView");
+    }, MAP_PRELOAD_DELAY_MS);
+    return () => window.clearTimeout(id);
+  }, []);
+  return <PassengerGate />;
 }
 
 function PassengerGate() {
-  const [plate, setPlate] = useState<string>(SERVICE_INFO.plate);
   const [entered, setEntered] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const norm = (s: string) => s.replace(/\s+/g, "").toUpperCase();
-    if (norm(plate) !== norm(SERVICE_INFO.plate)) {
-      setError(`Bu plaka sisteme kayıtlı değil. Beklenen: ${SERVICE_INFO.plate}`);
-      return;
-    }
-    setError(null);
-    setEntered(true);
-  };
 
   if (entered) return <PassengerApp onBack={() => setEntered(false)} />;
 
   return (
     <div className="min-h-screen flex flex-col">
       <Header />
-      <main className="flex-1 flex items-center justify-center p-4">
-        <form onSubmit={submit} className="panel p-8 w-full max-w-md">
-          <div className="hud-label mb-2">Servis Aracı</div>
-          <div className="text-lg font-bold">
-            {SERVICE_INFO.vehicle} · {SERVICE_INFO.year}
-          </div>
-          <div className="text-xs text-muted-foreground mb-6">{SERVICE_INFO.operator}</div>
-
-          <label className="hud-label block mb-2">Plaka</label>
-          <input
-            type="text"
-            value={plate}
-            onChange={(e) => setPlate(e.target.value)}
-            className="w-full bg-input border border-border rounded-md px-4 py-4 text-2xl font-mono font-bold uppercase text-center tracking-wider focus:outline-none focus:ring-2 focus:ring-primary"
+      <main className="flex-1 flex flex-col items-center px-4 pt-12 pb-8">
+        <div className="w-full max-w-sm text-center">
+          <img
+            src={vanImage}
+            alt="Elektroland Defence servis aracı"
+            width={720}
+            height={308}
+            fetchPriority="high"
+            className="mx-auto h-auto w-full max-w-[340px]"
           />
-          {error && (
-            <div className="mt-3 text-sm text-red-400 bg-red-500/10 border border-red-500/30 rounded-md p-3">
-              {error}
-            </div>
-          )}
+          <h2 className="mt-[60px] text-base font-bold">{SERVICE_INFO.vehicle}</h2>
+          <div className="mt-3 inline-block rounded-md border border-border bg-card px-4 py-1.5 font-mono text-sm font-bold tracking-wider text-muted-foreground">
+            {SERVICE_INFO.plate}
+          </div>
           <button
-            type="submit"
-            className="mt-6 w-full bg-primary text-primary-foreground font-bold py-4 rounded-md hover:bg-primary/90 transition glow-primary text-lg tracking-wide"
+            type="button"
+            onClick={() => setEntered(true)}
+            className="mt-7 w-full rounded-xl bg-primary py-4 text-base font-bold tracking-wide text-primary-foreground transition hover:bg-primary/90 glow-primary"
           >
             SERVİSİ TAKİP ET
           </button>
-          <div className="mt-6 pt-4 border-t border-border flex justify-between text-xs">
+          <div className="mt-7 flex justify-center gap-6 text-xs">
             <Link to="/driver" className="text-muted-foreground hover:text-primary">
               → Şoför Girişi
             </Link>
@@ -200,7 +187,7 @@ function PassengerGate() {
               → Durak Yönetimi
             </Link>
           </div>
-        </form>
+        </div>
       </main>
     </div>
   );
@@ -210,6 +197,8 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
   const [baseStops, setBaseStops] = useState<Stop[]>([]);
   // Şoförün o sabah yayınladığı aktif güzergâh (atlanan duraklar çıkarılmış)
   const [driverStops, setDriverStops] = useState<Stop[] | null>(null);
+  // Şoförün bildirdiği geçilen noktalar (sefere sonradan katılınca geriden başlanmaz)
+  const [driverPassed, setDriverPassed] = useState<string[] | null>(null);
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
   // YAPILACAKLAR3 #50: tek dokunuşla ilk kurulum (ses + bildirim + durak)
   const [onboarded, setOnboarded] = useState(true);
@@ -298,6 +287,7 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
   const [radioTouched, setRadioTouched] = useState(false);
   const radioLiveRef = useRef(false);
   const duckRef = useRef(false);
+  const applyRadioRef = useRef<() => void>(() => {});
   // Yolcu müzik isteği (P2P ile şoföre gönderilir)
   const [riderName, setRiderName] = useState("");
   const [songPct, setSongPct] = useState<number | null>(null);
@@ -343,9 +333,19 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
 
   // 14. madde: tam varış + uzaklaşma sonrası geçilen durak/rota temizliği
   const busPos = driver ? { lat: driver.lat, lng: driver.lng } : null;
-  const passedIds = usePassedStops(stops, busPos, null);
+  const passedIds = usePassedStops(stops, busPos, null, {
+    speedKmh: driver?.speedKmh ?? null,
+    external: driverPassed,
+  });
   const activeStops = useMemo(() => stops.filter((s) => !passedIds.has(s.id)), [stops, passedIds]);
-  const activeRoutePath = useTrimmedRoutePath(routePath, busPos);
+  const lastPassed = useMemo(() => {
+    for (let i = stops.length - 1; i >= 0; i--) {
+      const s = stops[i]!;
+      if (passedIds.has(s.id)) return { lat: s.lat, lng: s.lng };
+    }
+    return null;
+  }, [stops, passedIds]);
+  const activeRoutePath = useTrimmedRoutePath(routePath, busPos, 1200, lastPassed);
   const rawVehicle = driver?.vehicle;
   const driverVehicle = isVehicleId(rawVehicle) ? rawVehicle : DEFAULT_VEHICLE;
   // Telsizde konuşan kişi: plaka rozeti konuşma boyunca adı ve durağı gösterir.
@@ -502,6 +502,7 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
         const p = data as
           | DriverPayload
           | DriverRoutePayload
+          | DriverPassedPayload
           | RadioStatePayload
           | JourneyPayload
           | JourneyDeltaPayload
@@ -554,6 +555,9 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
         } else if (p?.type === "route") {
           const incoming = (p as DriverRoutePayload).stops;
           if (Array.isArray(incoming) && incoming.length >= 2) setDriverStops(incoming);
+        } else if (p?.type === "passed") {
+          const ids = (p as DriverPassedPayload).ids;
+          if (Array.isArray(ids)) setDriverPassed(ids.filter((id) => typeof id === "string"));
         }
       });
       conn.on("close", () => {
@@ -647,11 +651,16 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
             holder.muted = false;
           }
           void holder.play().catch(() => undefined);
+          // Özel konuşma sürerken çalan radyo kısılır.
+          duckRef.current = true;
+          applyRadioRef.current();
         });
         let closed = false;
         const done = () => {
           if (closed) return;
           closed = true;
+          duckRef.current = false;
+          applyRadioRef.current();
           setVoiceBars(false);
           setPrivateFrom(null);
           // Özel konuşma bitince genel kanaldaki gibi "dı-lı-lı" kapanış sesi çalar.
@@ -819,6 +828,8 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
     if (radioOnRef.current) void el.play().catch(() => undefined);
   };
 
+  applyRadioRef.current = applyRadioVolume;
+
   useEffect(() => {
     applyRadioVolume();
   }, [radioOn, radioVolume, radioStreamOk]);
@@ -962,7 +973,8 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
     let cancelled = false;
     // Güzergâha sadık: aradaki tüm duraklardan geçerek + bekleme süreleriyle
     const from = { lat: driver.lat, lng: driver.lng };
-    getRouteEta(from, stops, selectedStop.id, travelStats).then((r) => {
+    // Yalnızca sıradaki noktalar verilir: süre geride kalan duraklara geri dönmez.
+    getRouteEta(from, activeStops, selectedStop.id, travelStats).then((r) => {
       if (cancelled) return;
       if (r) {
         setEtaLocal(false);
@@ -985,20 +997,21 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
     return () => {
       cancelled = true;
     };
-  }, [driver?.lat, driver?.lng, selectedStop?.id, stops, travelStats]);
+  }, [driver?.lat, driver?.lng, selectedStop?.id, activeStops, travelStats]);
 
   // Harita altındaki durak akışı için tüm durakların kalan sürelerini canlı hesapla.
   useEffect(() => {
-    if (!driver || stops.length === 0) {
+    if (!driver || activeStops.length === 0) {
       setAllStopEtas({});
       return;
     }
     let cancelled = false;
     const from = { lat: driver.lat, lng: driver.lng };
-    const realStops = stops.filter((stop) => stop.kind === "stop");
+    const realStops = activeStops.filter((stop) => stop.kind === "stop");
     void Promise.all(
       realStops.map(
-        async (stop) => [stop.id, await getRouteEta(from, stops, stop.id, travelStats)] as const,
+        async (stop) =>
+          [stop.id, await getRouteEta(from, activeStops, stop.id, travelStats)] as const,
       ),
     ).then((results) => {
       if (cancelled) return;
@@ -1011,9 +1024,11 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
     return () => {
       cancelled = true;
     };
-  }, [driver?.lat, driver?.lng, stops, travelStats]);
+  }, [driver?.lat, driver?.lng, activeStops, travelStats]);
 
   const etaText = eta ? formatEta(eta.durationS) : null;
+  // Tahmini varış saati: süre her güncellendiğinde yeniden hesaplanır.
+  const arrivalText = useMemo(() => (eta ? arrivalClock(eta.durationS) : null), [eta]);
 
   // #58: harita pinlerinde gösterilecek kalan süre balonları (seçili durak)
   const mapStopEta = useMemo(
@@ -1085,6 +1100,19 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
   ] as const;
   // Bildirim kaydı ve yoklama: alt kart ile Bilgi sekmesi aynı durumu kullanır.
   const push = usePassengerPush(selectedStop, riderName, status === "connected");
+  // "Servisteyim / Gelmeyeceğim" cevabı canlı hattan şoföre de gider.
+  const answer = push.attendance;
+  useEffect(() => {
+    if (!presenceRef.current) return;
+    presenceRef.current = { ...presenceRef.current, attendance: answer, ts: Date.now() };
+    const conn = connRef.current;
+    if (!conn?.open) return;
+    try {
+      conn.send(presenceRef.current);
+    } catch {
+      /* ignore */
+    }
+  }, [answer, selectedStopId, stops]);
   const [sheetPeek, setSheetPeek] = useState(0);
   const onSheetPeek = useCallback((px: number) => setSheetPeek(px), []);
   const routeStops = useMemo(() => stops.filter((stop) => stop.kind === "stop"), [stops]);
@@ -1092,7 +1120,8 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
     const out: Record<string, string> = {};
     for (const [id, result] of Object.entries(allStopEtas)) {
       const value = formatEta(result.durationS);
-      out[id] = value.minutes > 0 ? `${value.minutes} dk` : `${value.secs} sn`;
+      const left = value.minutes > 0 ? `${value.minutes} dk` : `${value.secs} sn`;
+      out[id] = `${left} · ${arrivalClock(result.durationS)}`;
     }
     return out;
   }, [allStopEtas]);
@@ -1136,6 +1165,27 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
     return () => window.removeEventListener("pointerdown", unlock);
   }, [radioOn]);
 
+  // Kilit ekranı kartı ve arka plan sesi: sessiz taşıyıcı ekran kapalıyken de oturumu açık tutar.
+  useEffect(() => startSilentCarrier(), []);
+
+  // Bildirime dokunarak gelen yolcuda ses dokunuş beklemeden açılır; tarayıcı yine de
+  // engellerse ilk dokunuşta açılır.
+  useEffect(
+    () =>
+      onPushOpen(() => {
+        if (radioOffByUserRef.current) return;
+        enableRadioRef.current();
+        window.addEventListener(
+          "pointerdown",
+          () => {
+            if (!radioOffByUserRef.current) enableRadioRef.current();
+          },
+          { once: true },
+        );
+      }),
+    [],
+  );
+
   const radyoTab = (
     <PassengerRadio
       radio={radio}
@@ -1159,6 +1209,7 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
     >
       <PassengerTelsiz
         onTalking={(on) => {
+          holdUpdate("telsiz", on);
           selfTalkingRef.current = on;
           applyRadioVolume();
           setVoiceBars(on);
@@ -1269,6 +1320,7 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
         selectedStopId={selectedStopId}
         onSelectStop={setSelectedStopId}
         eta={etaText}
+        arrival={arrivalText}
         stopEtaText={sheetStopEta}
         live={status === "connected" && busPos !== null}
         connecting={status === "connecting"}
@@ -1318,7 +1370,10 @@ function PassengerApp({ onBack }: { onBack: () => void }) {
             <button
               onClick={() => {
                 enableRadio();
-                void ensureNotificationPermission();
+                // Bildirim kaydı da burada açılır: 22:00 / 17:00 yoklaması ve hareket
+                // bildirimi için alt karttaki zile ayrıca basmak gerekmez.
+                if (selectedStop) void push.run("enable");
+                else void ensureNotificationPermission();
                 try {
                   localStorage.setItem("acrob-onboarded", "1");
                 } catch {
@@ -1402,15 +1457,12 @@ function Header({ right }: { right?: React.ReactNode }) {
   return (
     <header className="border-b border-border bg-card/50 backdrop-blur">
       <div className="max-w-7xl mx-auto px-4 py-4 flex items-center gap-3">
-        <div className="w-10 h-10 rounded-full bg-primary flex items-center justify-center text-lg glow-primary">
-          🚐
-        </div>
-        <div className="flex-1">
-          <h1 className="text-lg font-bold leading-tight">ACROB ELEKTROLAND</h1>
-          <p className="text-xs text-muted-foreground font-mono tracking-wider">
-            İNSAFSIZ KARA ARACI · SERVİS TAKİP
-          </p>
-        </div>
+        <h1 className="flex-1 min-w-0 truncate text-base font-bold leading-tight">
+          ELEKTROLAND DEFENCE{" "}
+          <span className="text-xs font-normal tracking-wider text-muted-foreground">
+            · SERVİS TAKİP
+          </span>
+        </h1>
         {right}
       </div>
     </header>

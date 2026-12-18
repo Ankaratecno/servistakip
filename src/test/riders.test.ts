@@ -27,22 +27,22 @@ describe("yolcu kadrosu", () => {
 
   it("izin verilen aralık dışındaki koda boş bir yolcu kodu verir", () => {
     const riders = upsertRider([], "a", presence({ code: "0658" }), 1);
-    expect(riders[0]?.code).toBe("0601");
+    expect(riders[0]?.code).toBe("0602");
   });
 
   it("kod seçmeyene boş numara verilir ve sonraki bildirimde değişmez", () => {
-    let riders = upsertRider([], "a", presence({ code: "0601" }), 1);
+    let riders = upsertRider([], "a", presence({ code: "0602" }), 1);
     riders = upsertRider(riders, "b", presence(), 2);
-    expect(riders.find((r) => r.peerId === "b")?.code).toBe("0602");
+    expect(riders.find((r) => r.peerId === "b")?.code).toBe("0603");
     riders = upsertRider(riders, "b", presence({ name: "Ali" }), 3);
-    expect(riders.find((r) => r.peerId === "b")?.code).toBe("0602");
+    expect(riders.find((r) => r.peerId === "b")?.code).toBe("0603");
   });
 
   it("başkasının kodunu isteyen yolcuya boş kod verilir", () => {
     let riders = upsertRider([], "a", presence({ code: "0619" }), 1);
     riders = upsertRider(riders, "b", presence({ code: "0619" }), 2);
     expect(riders.find((r) => r.peerId === "a")?.code).toBe("0619");
-    expect(riders.find((r) => r.peerId === "b")?.code).toBe("0601");
+    expect(riders.find((r) => r.peerId === "b")?.code).toBe("0602");
   });
 
   it("gelmeyeceğim cevabı yalnızca değiştiği anda haber olur", () => {

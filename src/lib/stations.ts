@@ -61,6 +61,9 @@ export const STATIONS: readonly Station[] = [
   },
 ] as const;
 
+/** Uygulama ilk açıldığında seçili gelen istasyon: şoförde ve yayın bilgisi gelmemiş yolcuda. */
+export const OPENING_STATION: StationId = "telsiz";
+
 /** Müzik çalan istasyonlar (telsiz hariç). */
 export const MUSIC_STATIONS = STATIONS.filter((s) => !s.talkOnly);
 

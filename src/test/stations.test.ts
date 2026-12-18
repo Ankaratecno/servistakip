@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MUSIC_STATIONS, STATIONS, stationBadge, stationOf } from "@/lib/stations";
+import { MUSIC_STATIONS, OPENING_STATION, STATIONS, stationBadge, stationOf } from "@/lib/stations";
 
 describe("radyo istasyonları", () => {
   it("iki müzik istasyonu vardır: Elektro Radyo ve Enterasan Radyo", () => {
@@ -23,5 +23,12 @@ describe("radyo istasyonları", () => {
     expect(stationBadge("elektro")).toBe("ELEKTRO RADYO · 101.6");
     expect(stationBadge("enterasan")).toBe("ENTERASAN RADYO · 94.2");
     expect(stationBadge(null)).toBe("ELEKTRO RADYO · 101.6");
+  });
+});
+
+describe("açılış istasyonu", () => {
+  it("uygulama Telsiz kanalında açılır", () => {
+    expect(OPENING_STATION).toBe("telsiz");
+    expect(stationOf(OPENING_STATION).talkOnly).toBe(true);
   });
 });

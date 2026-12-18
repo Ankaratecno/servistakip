@@ -23,6 +23,14 @@ export function rememberEnrolledStop(stopId: string | null) {
     /* ignore */
   }
 }
+/** Bildirim hizmetinin reddettiği istek; `status` nedenini ayırt etmek içindir. */
+export class PushError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
 export async function pushRequest(
   action: string,
   data: Record<string, unknown> = {},
@@ -37,11 +45,18 @@ export async function pushRequest(
     },
     body: JSON.stringify({ action, ...data }),
   });
-  const result = (await response.json()) as {
+  const result = (await response.json().catch(() => ({}))) as {
     error?: string;
     publicKey?: string;
     sent?: number;
-    attendance?: { stop_name: string; status: string }[];
+    skipped?: string;
+    attendance?: {
+      stop_name: string;
+      status: string;
+      stop_id?: string | null;
+      ride_date?: string;
+      period?: string;
+    }[];
     stats?: {
       from_stop: string;
       to_stop: string;
@@ -51,7 +66,8 @@ export async function pushRequest(
       days: number;
     }[];
   };
-  if (!response.ok) throw new Error(result.error ?? "Bildirim hizmeti henüz hazır değil.");
+  if (!response.ok)
+    throw new PushError(result.error ?? "Bildirim hizmeti henüz hazır değil.", response.status);
   return result;
 }
 /** Bildirimdeki "Servisteyim / Gelmeyeceğim" butonları için cihaz anahtarını servis çalışanına bırakır. */

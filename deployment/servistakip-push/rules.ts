@@ -42,6 +42,26 @@ export function attendanceTarget(now: Date): { rideDate: string; period: RidePer
   const ahead = day === 5 ? 3 : day === 6 ? 2 : 1;
   return { rideDate: turkeyDate(new Date(now.getTime() + ahead * 86400000)), period: "morning" };
 }
+/** "Servis hareket etti" bildirimi yalnızca hafta içi (pazartesi–cuma, Türkiye saati) gider. */
+export function departureAllowed(now: Date): boolean {
+  const { day } = turkeyClock(now);
+  return day >= 1 && day <= 5;
+}
+/**
+ * Teslimat kilidi anahtarı. Kalkış bildirimi gün ve durağa bağlıdır: yayın kopsa,
+ * sayfa yenilense ya da yeni yayın kimliği oluşsa da aynı gün ikinci kez gitmez.
+ * Yaklaşma bildirimi yayın kimliğine bağlı kalır.
+ */
+export function sendEventKey(
+  now: Date,
+  kind: "departure" | "approach",
+  tripId: string,
+  stopId: string,
+): string {
+  return kind === "departure"
+    ? `${turkeyDate(now)}:departure:${stopId}`
+    : `${turkeyDate(now)}:${tripId}:${kind}:${stopId}`;
+}
 export function approachEligible(seconds: number): boolean {
   return Number.isFinite(seconds) && seconds > 0 && seconds <= APPROACH_SECONDS;
 }
@@ -57,8 +77,17 @@ export function safePushUrl(value: string, scope: string): string {
   }
 }
 
-export function departureBody(stopName: string, seconds: number): string {
-  return `Servis hareket etti. ${stopName} durağınıza yaklaşık ${Math.max(1, Math.ceil(seconds / 60))} dakika kaldı.`;
+/** Türkiye saatiyle tahmini varış saati, "07:08" biçiminde. */
+export function arrivalClock(seconds: number, now: Date): string {
+  const at = new Date(now.getTime() + Math.max(0, seconds) * 1000 + 3 * 3600000);
+  return `${String(at.getUTCHours()).padStart(2, "0")}:${String(at.getUTCMinutes()).padStart(2, "0")}`;
+}
+const minutesLeft = (seconds: number) => Math.max(1, Math.ceil(seconds / 60));
+export function departureBody(stopName: string, seconds: number, now: Date = new Date()): string {
+  return `Servis hareket etti. ${stopName} durağınıza yaklaşık ${minutesLeft(seconds)} dakika kaldı · Tahmini varış: ${arrivalClock(seconds, now)}`;
+}
+export function approachBody(stopName: string, seconds: number, now: Date = new Date()): string {
+  return `${stopName}: yaklaşık ${minutesLeft(seconds)} dakika kaldı · Tahmini varış: ${arrivalClock(seconds, now)}`;
 }
 
 /** Durak arası ortalama hız (km/s), bir ondalık. */

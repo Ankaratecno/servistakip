@@ -16,6 +16,8 @@ interface PassengerSheetProps {
   onSelectStop: (id: string) => void;
   /** Seçili durağa kalan süre; hesaplanamadıysa null. */
   eta: { minutes: number | string; secs: number | string } | null;
+  /** Seçili durağa tahmini varış saati ("07:08"); süre yoksa null. */
+  arrival: string | null;
   /** Durak kimliğine göre kısa süre yazısı. */
   stopEtaText: Record<string, string>;
   /** Şoför yayında ve konumu geliyor mu? */
@@ -37,6 +39,7 @@ export default function PassengerSheet({
   selectedStopId,
   onSelectStop,
   eta,
+  arrival,
   stopEtaText,
   live,
   connecting,
@@ -149,12 +152,20 @@ export default function PassengerSheet({
                     <span className="text-[10px]"> sn</span>
                   </span>
                 )}
-                {live && (
+                {live && !etaLine && arrival ? (
+                  <span
+                    className="flex min-w-0 items-center gap-1 text-[11px] font-bold text-foreground"
+                    aria-label={`Tahmini varış ${arrival}`}
+                  >
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-live" />
+                    <span className="truncate">Varış {arrival}</span>
+                  </span>
+                ) : live ? (
                   <span className="flex min-w-0 items-center gap-1 text-[10px] font-semibold text-live">
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-live" />
                     <span className="truncate">Canlı yayın</span>
                   </span>
-                )}
+                ) : null}
               </div>
             </div>
 
@@ -216,6 +227,9 @@ export default function PassengerSheet({
             {live && (
               <p className={`mb-2 truncate text-muted-foreground ${big ? "text-base" : "text-xs"}`}>
                 <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-live align-middle" />
+                {!etaLine && eta && arrival
+                  ? `${Number(eta.minutes) > 0 ? `${eta.minutes} dk` : `${eta.secs} sn`} kaldı · Tahmini varış: ${arrival} · `
+                  : ""}
                 {progress.text}
               </p>
             )}

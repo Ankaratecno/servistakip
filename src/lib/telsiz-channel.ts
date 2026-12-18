@@ -1,4 +1,4 @@
-// Şoförün telsiz kanalı: 0600 herkese açık genel kanal, 0601–0650 tek bir yolcuyla özel konuşma.
+// Şoförün telsiz kanalı: 0600 herkese açık genel kanal, 0602–0650 tek bir yolcuyla özel konuşma.
 import { toRoster, type Rider } from "@/lib/riders";
 import { callLabel, DRIVER_CALL_NAME, DRIVER_CODE } from "@/lib/telsiz-codes";
 
@@ -46,19 +46,26 @@ export function stepChannel(
   return channels[(at + step + channels.length) % channels.length] ?? GENERAL_CHANNEL;
 }
 
-/** Yolcu sesi herkese mi gider? Şoför o yolcuyu özel kanala aldıysa yalnız şoför duyar. */
-export function riderSpeechIsPublic(selectedPeerId: string | null, speakerPeerId: string): boolean {
-  return selectedPeerId !== speakerPeerId;
+/**
+ * Yolcu sesi herkese mi gider? Yolcu kaptanla özel hattı (0601) seçtiyse ya da
+ * şoför o yolcuyu özel kanala aldıysa yalnız şoför duyar.
+ */
+export function riderSpeechIsPublic(
+  selectedPeerId: string | null,
+  speakerPeerId: string,
+  askedPrivate = false,
+): boolean {
+  return !askedPrivate && selectedPeerId !== speakerPeerId;
 }
 
-/** Teyp ekranındaki kanal satırı: "CH 0600 · Genel Servis" ya da "CH 0601 · Ahmet". */
+/** Teyp ekranındaki kanal satırı: "CH 0600 · Genel Servis" ya da "CH 0602 · Ahmet". */
 export function channelLine(channel: TelsizChannel): string {
   return `CH ${channel.code} · ${channel.peerId === null ? "Genel Servis" : channel.label}`;
 }
 
 /**
  * Mandal açıkken araç teybi ve bildirim kartında şarkı adı yerine görünen iki satır;
- * hat boşsa null (şarkı adı geri gelir). receiving: konuşan yolcunun "0601 · Ahmet" etiketi.
+ * hat boşsa null (şarkı adı geri gelir). receiving: konuşan yolcunun "0602 · Ahmet" etiketi.
  */
 export function telsizScreen(state: {
   talking: boolean;

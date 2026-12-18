@@ -1,6 +1,7 @@
 // Şoför seferde duraklara vardıkça önceki duraktan geçen gerçek süreyi ve mesafeyi çıkarır.
 import { haversineM } from "@/lib/routing";
-import { pushRequest } from "@/lib/web-push";
+import { SessionExpiredError } from "@/lib/driver-auth";
+import { PushError, pushRequest } from "@/lib/web-push";
 import { travelAvgKmh, travelPlausible } from "../../deployment/servistakip-push/rules";
 
 /** Durağa bu kadar yaklaşınca varış sayılır. */
@@ -117,17 +118,27 @@ function writeQueue(items: Queued[]) {
   }
 }
 
+/** Kuyruğun durumu: hepsi gitti, internet bekleniyor ya da şoför oturumu düştü. */
+export type QueueResult = "sent" | "offline" | "session";
+
+/** Telefonda gönderilmeyi bekleyen geçiş kaydı sayısı. */
+export function queuedTravelCount(): number {
+  return readQueue().length;
+}
+
 /**
- * Geçiş kaydını sessizce sunucuya yollar. İnternet yoksa kayıt bekletilir ve sonraki
- * durakta yeniden denenir; sunucunun reddettiği kayıt bir daha gönderilmez.
+ * Bekleyen kayıtları sırayla yollar. İnternet ya da şoför oturumu yoksa kayıtlar
+ * silinmez, kuyrukta bekler; yalnızca sunucunun geçersiz bulduğu kayıt düşer.
  */
-export async function sendTravelRecord(
-  tripId: string,
-  record: TravelRecord,
-  getToken: () => Promise<string>,
-): Promise<void> {
-  const pending = [...readQueue(), { ...record, tripId }];
-  writeQueue(pending);
+export async function flushTravelQueue(getToken: () => Promise<string>): Promise<QueueResult> {
+  const pending = readQueue();
+  if (pending.length === 0) return "sent";
+  let token: string;
+  try {
+    token = await getToken();
+  } catch (error) {
+    return error instanceof SessionExpiredError ? "session" : "offline";
+  }
   for (const item of pending) {
     try {
       await pushRequest(
@@ -139,13 +150,26 @@ export async function sendTravelRecord(
           seconds: item.seconds,
           distanceM: item.distanceM,
         },
-        await getToken(),
+        token,
       );
     } catch (error) {
-      // Ağ hatası: kayıt kuyrukta kalır.
-      if (error instanceof TypeError) return;
+      const status = error instanceof PushError ? error.status : 0;
+      if (status === 401 || status === 403) return "session";
+      // 400: kayıt öğrenmeye uygun değil, bir daha gönderilmez. Diğer her hata geçicidir.
+      if (status !== 400) return "offline";
     }
     const sent = JSON.stringify(item);
     writeQueue(readQueue().filter((q) => JSON.stringify(q) !== sent));
   }
+  return "sent";
+}
+
+/** Geçiş kaydını kuyruğa ekler ve bekleyenlerle birlikte sessizce sunucuya yollar. */
+export async function sendTravelRecord(
+  tripId: string,
+  record: TravelRecord,
+  getToken: () => Promise<string>,
+): Promise<QueueResult> {
+  writeQueue([...readQueue(), { ...record, tripId }]);
+  return flushTravelQueue(getToken);
 }

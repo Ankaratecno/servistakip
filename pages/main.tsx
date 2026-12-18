@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import "../src/styles.css";
 import { routeTree } from "../src/routeTree.gen";
 import { registerServiceWorker } from "../src/lib/pwa";
+import { startUpdateWatch } from "../src/lib/app-version";
 
 const queryClient = new QueryClient();
 
@@ -26,6 +27,7 @@ declare module "@tanstack/react-router" {
 }
 
 registerServiceWorker();
+startUpdateWatch();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

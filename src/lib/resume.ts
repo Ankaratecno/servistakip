@@ -49,6 +49,8 @@ export async function loadResume(): Promise<ResumePoint | null> {
     });
     if (!point) return null;
     if (Date.now() - point.ts > RESUME_MAX_AGE_MS) return null;
+    // Gün değiştiyse yeni sefer başlar.
+    if (new Date(point.ts).toDateString() !== new Date().toDateString()) return null;
     return point;
   } catch {
     return null;

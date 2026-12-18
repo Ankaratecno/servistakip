@@ -24,14 +24,14 @@ const rider = (
   attendance: null,
   ts: 0,
 });
-const riders = [rider("b", "0602", null, "Sıhhiye"), rider("a", "0601", "Ali", "Kızılay")];
+const riders = [rider("b", "0603", null, "Sıhhiye"), rider("a", "0602", "Ali", "Kızılay")];
 
 describe("telsiz kanalları", () => {
   it("ilk kanal 0600 genel servistir, yolcular kod sırasıyla gelir", () => {
     expect(channelList(riders).map((c) => `${c.code} ${c.label}`)).toEqual([
       "0600 GENEL SERVİS",
-      "0601 Ali",
-      "0602 Sıhhiye",
+      "0602 Ali",
+      "0603 Sıhhiye",
     ]);
   });
 
@@ -51,6 +51,11 @@ describe("telsiz kanalları", () => {
     expect(riderSpeechIsPublic(null, "a")).toBe(true);
     expect(riderSpeechIsPublic("b", "a")).toBe(true);
     expect(riderSpeechIsPublic("a", "a")).toBe(false);
+  });
+
+  it("yolcu kaptanla özel hattı (0601) seçtiyse sesi yayına hiç karışmaz", () => {
+    expect(riderSpeechIsPublic(null, "a", true)).toBe(false);
+    expect(riderSpeechIsPublic("b", "a", true)).toBe(false);
   });
 });
 

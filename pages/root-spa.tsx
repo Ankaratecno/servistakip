@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { registerServiceWorker } from "@/lib/pwa";
+import { dismissSplash } from "@/lib/splash";
 import { Outlet, Link, createRootRouteWithContext, useRouter } from "@tanstack/react-router";
 
 function NotFoundComponent() {
@@ -54,6 +55,7 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   useEffect(() => {
     registerServiceWorker();
+    dismissSplash();
   }, []);
   return (
     <QueryClientProvider client={queryClient}>

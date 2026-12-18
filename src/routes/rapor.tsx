@@ -22,13 +22,13 @@ import {
 export const Route = createFileRoute("/rapor")({
   head: () => ({
     meta: [
-      { title: "Haftalık Sürüş Raporu – Acrob Elektroland" },
+      { title: "Haftalık Sürüş Raporu – Elektroland Defence" },
       {
         name: "description",
         content:
           "Servis aracının haftalık sürüş raporu: rölanti süresi, ortalama hız, sefer sayısı ve durak düzenlilik skoru.",
       },
-      { property: "og:title", content: "Haftalık Sürüş Raporu – Acrob Elektroland" },
+      { property: "og:title", content: "Haftalık Sürüş Raporu – Elektroland Defence" },
       {
         property: "og:description",
         content: "Rölanti, ortalama hız ve düzenlilik skoru ile kurumsal servis raporu.",

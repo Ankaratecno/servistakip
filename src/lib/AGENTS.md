@@ -1,0 +1,5 @@
+# src/lib
+
+- Route progress is one-way: `advanceProgress` in `src/lib/passed-stops.ts` (tested) marks points passed, the driver broadcasts them as a `passed` packet, and `getRouteEta` receives only the pending points (`activeStops`); never pick a start point by nearest distance. Why: the route loops near its start, and nearest-point logic sent ETA back through stops already served.
+- App updates: the static build embeds a build id and publishes `version.json` (`vite.pages.config.ts`); `src/lib/app-version.ts` (tested) reloads an open page when they differ, once per remote id, and waits while `holdUpdate` is set (telsiz key down, driver trip running). Why: installed phones kept old code for days and old/new driver and passenger versions disagreed.
+- A telsiz feature the other side must understand is announced in the driver's `roster` packet (`privateLine`) and stays disabled on the passenger until seen. Why: an old driver page ignores `metadata.private` and would broadcast private speech.

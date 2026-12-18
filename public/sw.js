@@ -3,11 +3,13 @@
  * sayfa gezinmeleri "önce ağ, olmazsa önbellek" mantığıyla servis edilir.
  * Statik dosyalar (js/css/font/görsel) önbellekten hızlı döner, arka planda tazelenir.
  */
-const CACHE = "acrob-shell-v4";
+const CACHE = "acrob-shell-v5";
 // Bildirim butonlarının kullandığı cihaz anahtarı; önbellek temizliğinde silinmez.
 const META = "acrob-push-meta";
 const BASE = new URL("./", self.registration.scope).pathname;
-const SHELL = [BASE, `${BASE}manifest.webmanifest`, `${BASE}favicon.ico`, `${BASE}icon-192.png`];
+const SHELL = [BASE, `${BASE}manifest.webmanifest`, `${BASE}favicon.ico`, `${BASE}icon-192.png`,
+  `${BASE}splash.webp`,
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -129,6 +131,20 @@ async function answerAttendance(status) {
   });
   if (!res.ok) throw new Error("failed");
 }
+// Bildirime dokunularak açıldığını sayfaya bildirir: sayfa sesi dokunuş beklemeden açmayı dener.
+async function markPushOpen() {
+  try {
+    const cache = await caches.open(META);
+    await cache.put(
+      `${BASE}__push-open`,
+      new Response(JSON.stringify({ ts: Date.now() }), {
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+  } catch {
+    /* İşaret yazılamazsa ses ilk dokunuşta açılır. */
+  }
+}
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const action = event.action;
@@ -168,10 +184,12 @@ self.addEventListener("notificationclick", (event) => {
       } catch {
         /* Güvenli uygulama adresini kullan. */
       }
+      await markPushOpen();
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       for (const client of windows) {
         if (client.url === target) {
           await client.focus();
+          client.postMessage({ type: "push-open" });
           return;
         }
       }

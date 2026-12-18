@@ -1,7 +1,9 @@
-// Telsiz çağrı kodları: 0600 şoför, 0601–0650 yolcular.
+// Telsiz çağrı kodları: 0600 genel servis, 0601 kaptanla özel hat, 0602–0650 yolcular.
 export const DRIVER_CODE = "0600";
+/** Yolcunun yalnız şoföre konuştuğu hat; hiçbir yolcuya verilmez. */
+export const DRIVER_PRIVATE_CODE = "0601";
 export const DRIVER_CALL_NAME = "Kaptan";
-export const CODE_MIN = 601;
+export const CODE_MIN = 602;
 export const CODE_MAX = 650;
 
 export type Attendance = "coming" | "skip";
@@ -20,6 +22,8 @@ export interface RosterPayload {
   /** Bu paketi alan yolcuya verilen kod. */
   you: string | null;
   entries: RosterEntry[];
+  /** Şoförün sürümü 0601 kaptan özel hattını tanıyor; yoksa yolcuda bu hat kapalı kalır. */
+  privateLine?: boolean;
   ts: number;
 }
 
@@ -41,7 +45,7 @@ export const ALL_CODES: string[] = Array.from({ length: CODE_MAX - CODE_MIN + 1 
   String(CODE_MIN + i).padStart(4, "0"),
 );
 
-/** Yalnızca 0601–0650 arası geçerli yolcu kodunu döndürür. */
+/** Yalnızca 0602–0650 arası geçerli yolcu kodunu döndürür. */
 export function normalizeCode(value: unknown): string | null {
   if (typeof value !== "string" || !/^\d{4}$/.test(value)) return null;
   const n = Number(value);

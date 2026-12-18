@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { Music, Pause, Play, Volume2 } from "lucide-react";
 import LiveBars from "@/components/LiveBars";
 import { RequestDisplay } from "@/components/RequestDisplay";
-import { MUSIC_STATIONS, stationOf } from "@/lib/stations";
+import { MUSIC_STATIONS, OPENING_STATION, stationOf } from "@/lib/stations";
 import type { RadioStatePayload } from "@/lib/radio";
 import { DRIVER_CODE } from "@/lib/telsiz-codes";
 
@@ -28,6 +28,8 @@ interface PassengerRadioProps {
   sideControl?: ReactNode;
   headerControls?: ReactNode;
   playbackControls?: ReactNode;
+  /** Ses durumunun altında görünen kısa not (şoför ekranında dinleyen sayısı). */
+  playNote?: ReactNode;
   /** Telsiz kanalındayken müzik düğmelerinin yerine gelen bölüm. */
   talkControls?: ReactNode;
   /** Telsiz kanalındayken görünen kanal satırı; verilmezse genel kanal yazar. */
@@ -65,12 +67,13 @@ export default function PassengerRadio({
   sideControl,
   headerControls,
   playbackControls,
+  playNote,
   talkControls,
   channelLabel,
   analyser = null,
   barsOn,
 }: PassengerRadioProps) {
-  const station = stationOf(radio?.station);
+  const station = stationOf(radio ? radio.station : OPENING_STATION);
   // Telsiz kanalı canlı konuşmadır: şarkı isteği, oynat/duraklat, ses ve parça düğmeleri yoktur.
   const talk = station.talkOnly;
   const playing = live && on;
@@ -238,6 +241,7 @@ export default function PassengerRadio({
 
                 <span className="justify-self-end text-right text-[11px] font-semibold leading-tight text-muted-foreground">
                   {invite ? "Dokun, dinle" : on ? "Ses açık" : "Ses kapalı"}
+                  {playNote ? <span className="block">{playNote}</span> : null}
                 </span>
               </div>
 
